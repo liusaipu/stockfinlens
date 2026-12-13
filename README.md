@@ -4,15 +4,17 @@
 
 # 股票财报透镜 StockFinLens
 
-**基于 Wails + Go + React 的跨平台股票财报透视工具**
+**面向 A 股与港股投资者的开源桌面财报分析工具**
 
-集成 **AI 投研助手**：Tavily 联网搜索 + Kimi/DeepSeek 大模型，一键生成带信源的结构化投研报告。
+通过财报拆解、风险画像、同行对比与计算溯源，帮助你更快理解企业财务状况。另集成 **AI 投研助手**，可生成带信源的结构化投研报告。
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Go Version](https://img.shields.io/badge/Go-%3E%3D%201.25.0-blue)](https://golang.org)
 [![Stars](https://img.shields.io/github/stars/liusaipu/stockfinlens?style=social)](https://github.com/liusaipu/stockfinlens/stargazers)
 
-[English](./README_EN.md) | 简体中文
+**适用平台：macOS 11+、Windows 10/11**
+
+[⬇️ 下载最新版](https://github.com/liusaipu/stockfinlens/releases/latest) · [报告问题](https://github.com/liusaipu/stockfinlens/issues/new/choose) · [参与贡献](./CONTRIBUTING.md)
 
 ![screenshot-dark](docs/screenshots/main-dark-v1.8.1.png)
 
@@ -210,17 +212,19 @@ Tavily 是专为 AI 应用设计的搜索引擎，用于抓取股票相关的公
 
 ### 下载即用
 
-从 [Releases](https://github.com/liusaipu/stockfinlens/releases) 下载对应平台安装包：
+从 [Releases](https://github.com/liusaipu/stockfinlens/releases/latest) 下载对应平台安装包：
 
-| 平台      | 文件                           | 系统要求          |
-| ------- | ---------------------------- | ------------- |
-| macOS   | `stockfinlens-darwin-*.zip`  | macOS 11+     |
-| Windows | `stockfinlens-windows-*.zip` | Windows 10/11 |
+| 平台      | 文件                                    | 系统要求          |
+| ------- | ------------------------------------- | ------------- |
+| macOS   | `stockfinlens-macos-universal-v*.dmg` | macOS 11+     |
+| Windows | `stockfinlens-windows-amd64-v*.zip`   | Windows 10/11 |
 
 ### 运行前准备
 
+数据下载等 Python 功能需要 Python 3.10+；本地 ML 预测还需要安装以下依赖。AI 投研助手需在应用的「设置 → AI 投研」中配置 Tavily 和大模型，详见下方设置指南。
+
 ```bash
-# 安装 Python 依赖（必需）
+# 安装本地 ML 预测依赖
 pip install onnxruntime scikit-learn numpy
 
 # （可选）安装 akshare 获取完整功能
