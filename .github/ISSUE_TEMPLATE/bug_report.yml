@@ -1,0 +1,49 @@
+name: Bug 报告
+description: 报告可复现的问题，帮助我们定位和修复
+title: "[Bug]: "
+body:
+  - type: input
+    id: version
+    attributes:
+      label: 应用版本
+      description: 可在应用的关于页面或下载文件名中查看。
+      placeholder: 例如 v1.9.8
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 操作系统与版本
+      placeholder: 例如 Windows 11 或 macOS 15
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 请按顺序描述触发问题的操作。
+      placeholder: |
+        1. 打开……
+        2. 点击……
+        3. 出现……
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期行为
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际行为
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志或截图
+      description: 请先移除 API Key、个人信息等敏感内容。
+    validations:
+      required: false
