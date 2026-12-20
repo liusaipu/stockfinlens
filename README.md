@@ -249,6 +249,10 @@ pip install akshare
 
 ## 📸 界面预览
 
+![财报透镜报告浏览演示](docs/screenshots/demo.gif)
+
+*财报透镜报告浏览演示：A-Score 风险画像、多维评分与综合评级等章节一览。*
+
 📄 想看看报告长什么样？[查看真实生成的样例报告（韦尔股份 603501.SH）](docs/samples/sample-report-603501.md) —— 包含 A-Score 风险画像、计算溯源、同行对比与 RIM 估值完整输出。
 
 | 深色模式 - 主界面                              | 浅色模式 - 报告阅读                                 |
