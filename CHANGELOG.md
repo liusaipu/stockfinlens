@@ -1,5 +1,11 @@
 # Changelog
 
+## [v1.9.9] - 2026-12-20
+
+### 文档 (Docs)
+- **新增 GitHub Issue 模板**：`bug_report.yml` 与 `feature_request.yml`，规范社区反馈格式（`.github/ISSUE_TEMPLATE/`）。
+- **完善新用户上手指引**：更新 `README.md` 与 `CONTRIBUTING.md`，补充安装、构建与贡献流程说明。
+
 ## [v1.9.8] - 2026-11-21
 
 ### 新功能 (Features)
