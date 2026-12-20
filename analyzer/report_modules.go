@@ -795,11 +795,14 @@ func writeModule8(b *strings.Builder, steps []StepResult, latest, prev string, m
 			b.WriteString(ml.MLError)
 			b.WriteString("\n\n")
 			if strings.Contains(ml.MLError, "pip3 install") {
-				b.WriteString("> 💻 **解决方法**: 打开终端（Terminal）并运行以下命令安装依赖：\n")
+				b.WriteString("> 💻 **解决方法一（推荐）**: 打开「设置 → 数据 → 🔍 检测运行环境」，点击「一键安装缺失包」自动安装。\n")
+				b.WriteString("> 💻 **解决方法二（手动）**: 打开终端（Terminal）并运行以下命令安装依赖：\n")
 				b.WriteString("> ```bash\n")
 				b.WriteString("> pip3 install onnxruntime scikit-learn numpy\n")
 				b.WriteString("> ```\n")
-				b.WriteString("> 安装完成后重新启动应用即可。\n\n")
+				b.WriteString("> 安装完成后重新分析即可。\n\n")
+			} else if strings.Contains(ml.MLError, "exit status 9009") || strings.Contains(ml.MLError, "Windows Store") {
+				b.WriteString("> 💻 **解决方法**: 检测到的是 Windows Store 版 Python，无法运行 ML 推理。请卸载后从 [python.org](https://www.python.org/downloads/) 安装 Python 3.10+（安装时勾选 \"Add Python to PATH\"），重启应用后重试。\n\n")
 			}
 		} else {
 			b.WriteString("> 💡 **排查建议**: 如已确认模型文件存在但仍显示此提示，请检查「设置 → 数据 → 🔍 检测 Python 环境」，确保 onnxruntime / scikit-learn / numpy 已正确安装。\n\n")

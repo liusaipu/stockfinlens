@@ -1794,6 +1794,10 @@ export namespace main {
 	    pythonFound: boolean;
 	    pythonPath: string;
 	    version: string;
+	    runnable: boolean;
+	    isStorePython: boolean;
+	    meetsRequirement: boolean;
+	    minPythonVersion: string;
 	    packages: PythonPackage[];
 	    allReady: boolean;
 	    ready: boolean;
@@ -1808,6 +1812,10 @@ export namespace main {
 	        this.pythonFound = source["pythonFound"];
 	        this.pythonPath = source["pythonPath"];
 	        this.version = source["version"];
+	        this.runnable = source["runnable"];
+	        this.isStorePython = source["isStorePython"];
+	        this.meetsRequirement = source["meetsRequirement"];
+	        this.minPythonVersion = source["minPythonVersion"];
 	        this.packages = this.convertValues(source["packages"], PythonPackage);
 	        this.allReady = source["allReady"];
 	        this.ready = source["ready"];

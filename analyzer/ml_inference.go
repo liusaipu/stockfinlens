@@ -200,11 +200,26 @@ func resolveMLPythonExecutable() string {
 			}
 		}
 
-		// 尝试使用 where 命令查找
+		// 尝试使用 where 命令查找，优先非 Windows Store 路径
 		if out, err := exec.Command("where", "python").Output(); err == nil {
 			paths := strings.Split(strings.TrimSpace(string(out)), "\n")
-			if len(paths) > 0 && paths[0] != "" {
-				return strings.TrimSpace(paths[0])
+			var storeShim string
+			for _, p := range paths {
+				p = strings.TrimSpace(p)
+				if p == "" {
+					continue
+				}
+				// Windows Store shim 无法非交互执行，仅在无其他选择时使用
+				if strings.Contains(strings.ToLower(p), `windowsapps`) {
+					if storeShim == "" {
+						storeShim = p
+					}
+					continue
+				}
+				return p
+			}
+			if storeShim != "" {
+				return storeShim
 			}
 		}
 
@@ -278,6 +293,10 @@ func callMLInference(engine string, payload map[string]any) (map[string]any, err
 	out, err := cmd.Output()
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
+			// Windows Store 版 Python shim 非交互执行会返回 9009
+			if ee.ExitCode() == 9009 {
+				return nil, fmt.Errorf("检测到 Windows Store 版 Python（%s），无法运行 ML 推理（exit status 9009）。请从 https://www.python.org/downloads/ 安装 Python 3.10+ 并勾选 \"Add Python to PATH\"，重启应用后重试", python)
+			}
 			return nil, fmt.Errorf("推理失败: %s | stderr: %s", err, string(ee.Stderr))
 		}
 		return nil, err

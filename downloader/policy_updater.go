@@ -57,10 +57,7 @@ func UpdatePolicyLibrary(dataDir string) (*PolicyUpdateResult, error) {
 
 	output, err := cmd.Output()
 	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok && len(exitErr.Stderr) > 0 {
-			return nil, fmt.Errorf("政策库更新脚本执行失败: %v, stderr: %s", err, string(exitErr.Stderr))
-		}
-		return nil, fmt.Errorf("政策库更新脚本执行失败: %v", err)
+		return nil, wrapPythonExecErr("政策库更新脚本执行", err)
 	}
 	var result PolicyUpdateResult
 	if err := json.Unmarshal(output, &result); err != nil {
