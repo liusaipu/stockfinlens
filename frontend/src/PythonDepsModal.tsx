@@ -90,6 +90,10 @@ export function PythonDepsModal({ isOpen, onClose }: PythonDepsModalProps) {
   const missingOptional = result?.packages?.filter(
     p => !p.required && !p.installed
   ) || []
+  // Store shim 或不可执行的 Python 无法一键安装，需要先修复 Python 本体
+  const pythonBroken = !!result?.pythonFound && (!!result.isStorePython || !result.runnable)
+  const versionTooLow = !!result?.pythonFound && !pythonBroken && !result?.meetsRequirement
+  const canInstall = !!result?.pythonFound && !pythonBroken && !versionTooLow && !result?.allReady
 
   return (
     <div className="modal-overlay" onClick={e => {
@@ -132,10 +136,56 @@ export function PythonDepsModal({ isOpen, onClose }: PythonDepsModalProps) {
           <div>
             <p style={{ marginBottom: 8 }}>
               <span style={{ color: '#4ade80' }}>✓</span> Python 已找到: <code>{result.pythonPath}</code><br/>
-              <span style={{ color: '#94a3b8', fontSize: 12 }}>{result.version}</span>
+              <span style={{ color: '#94a3b8', fontSize: 12 }}>{result.version || '版本未知'}</span>
             </p>
 
-            {result.packages && result.packages.length > 0 && (
+            {result.isStorePython && (
+              <div className="python-deps-panel" style={{
+                borderRadius: 8,
+                padding: 12,
+                marginBottom: 16,
+                fontSize: 13,
+                lineHeight: 1.7,
+                borderLeft: '3px solid #f87171',
+              }}>
+                <strong style={{ color: '#f87171' }}>⚠️ 检测到 Windows Store 版 Python</strong><br/>
+                该版本是应用商店占位程序，无法运行自动安装（会导致 exit status 9009）。<br/>
+                1. 卸载 Windows Store 版 Python<br/>
+                2. 访问 <a href="https://www.python.org/downloads/" target="_blank" rel="noopener noreferrer" style={{ color: '#60a5fa' }}>python.org</a> 下载 Python {result.minPythonVersion}+<br/>
+                3. 安装时勾选 "Add Python to PATH"<br/>
+                4. 重启本应用后点击「重新检测」
+              </div>
+            )}
+
+            {!result.isStorePython && !result.runnable && (
+              <div className="python-deps-panel" style={{
+                borderRadius: 8,
+                padding: 12,
+                marginBottom: 16,
+                fontSize: 13,
+                lineHeight: 1.7,
+                borderLeft: '3px solid #f87171',
+              }}>
+                <strong style={{ color: '#f87171' }}>⚠️ 检测到的 Python 无法正常执行</strong><br/>
+                路径 <code>{result.pythonPath}</code> 存在但无法运行。建议重新安装 Python {result.minPythonVersion}+ 并勾选 "Add Python to PATH"，然后重启本应用。
+              </div>
+            )}
+
+            {result.runnable && !result.isStorePython && !result.meetsRequirement && (
+              <div className="python-deps-panel" style={{
+                borderRadius: 8,
+                padding: 12,
+                marginBottom: 16,
+                fontSize: 13,
+                lineHeight: 1.7,
+                borderLeft: '3px solid #fbbf24',
+              }}>
+                <strong style={{ color: '#fbbf24' }}>⚠️ Python 版本过低</strong><br/>
+                当前 {result.version || '未知版本'}，需要 Python {result.minPythonVersion}+（onnxruntime 等依赖要求）。请升级 Python 后重启本应用并重新检测。
+              </div>
+            )}
+
+            {!pythonBroken && result.packages && result.packages.length > 0 && (
               <div className="python-deps-panel" style={{
                 borderRadius: 8,
                 padding: 12,
@@ -214,7 +264,7 @@ export function PythonDepsModal({ isOpen, onClose }: PythonDepsModalProps) {
         )}
 
         <div className="modal-actions">
-          {!loading && result && !result.pythonFound && (
+          {!loading && result && (!result.pythonFound || pythonBroken || versionTooLow) && (
             <button
               className="btn btn-secondary"
               onClick={handleSkip}
@@ -223,7 +273,7 @@ export function PythonDepsModal({ isOpen, onClose }: PythonDepsModalProps) {
             </button>
           )}
 
-          {!loading && result?.pythonFound && !result.allReady && (
+          {!loading && canInstall && (
             <>
               <button
                 className="btn btn-secondary"

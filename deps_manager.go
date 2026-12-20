@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"time"
@@ -23,14 +24,24 @@ type PythonPackage struct {
 
 // PythonEnvResult Python 环境检测结果
 type PythonEnvResult struct {
-	PythonFound bool            `json:"pythonFound"`
-	PythonPath  string          `json:"pythonPath"`
-	Version     string          `json:"version"`
-	Packages    []PythonPackage `json:"packages"`
-	AllReady    bool            `json:"allReady"` // 所有必需包都已安装
-	Ready       bool            `json:"ready"`    // 所有包（含可选）都已安装
-	Missing     []string        `json:"missing"`  // 缺失的包名列表
+	PythonFound      bool            `json:"pythonFound"`
+	PythonPath       string          `json:"pythonPath"`
+	Version          string          `json:"version"`
+	Runnable         bool            `json:"runnable"`         // Python 可正常执行（--version 有输出）
+	IsStorePython    bool            `json:"isStorePython"`    // Windows Store shim（无法运行 pip，会导致 exit status 9009）
+	MeetsRequirement bool            `json:"meetsRequirement"` // 版本 >= 3.10
+	MinPythonVersion string          `json:"minPythonVersion"` // 最低要求版本，如 "3.10"
+	Packages         []PythonPackage `json:"packages"`
+	AllReady         bool            `json:"allReady"` // 所有必需包都已安装
+	Ready            bool            `json:"ready"`    // 所有包（含可选）都已安装
+	Missing          []string        `json:"missing"`  // 缺失的包名列表
 }
+
+// minPythonMajor/minPythonMinor 本应用要求的最低 Python 版本
+const (
+	minPythonMajor = 3
+	minPythonMinor = 10
+)
 
 // requiredPackages 定义需要检测的核心包列表
 var requiredPackages = []PythonPackage{
@@ -126,7 +137,7 @@ func findPythonExecutable() string {
 				}
 				// Windows Store 的 python.exe 是 redirector/shim，
 				// exec.Command 调用时无法正确执行 -m pip，会导致 exit status 9009
-				if strings.Contains(strings.ToLower(p), `windowsapps`) {
+				if pathIsWindowsStoreShim(p) {
 					if fallback == "" {
 						fallback = p
 					}
@@ -142,7 +153,7 @@ func findPythonExecutable() string {
 		// PATH 中查找，同样过滤 Windows Store
 		for _, name := range []string{"python", "python3", "py"} {
 			if p, err := exec.LookPath(name); err == nil {
-				if !strings.Contains(strings.ToLower(p), `windowsapps`) {
+				if !pathIsWindowsStoreShim(p) {
 					return p
 				}
 			}
@@ -159,9 +170,58 @@ func findPythonExecutable() string {
 	return ""
 }
 
+// pathIsWindowsStoreShim 判断路径是否指向 Windows Store 版 Python 的 redirector/shim。
+// 该 shim 位于 %LOCALAPPDATA%\Microsoft\WindowsApps 下，非交互执行（如 -m pip）
+// 会弹出 Microsoft Store 或直接失败（exit status 9009），无法用于依赖安装。
+func pathIsWindowsStoreShim(p string) bool {
+	return strings.Contains(strings.ToLower(filepath.ToSlash(p)), "windowsapps")
+}
+
+// isWindowsStorePython 仅在 Windows 上判断是否为 Store 版 shim
+func isWindowsStorePython(p string) bool {
+	if runtime.GOOS != "windows" {
+		return false
+	}
+	return pathIsWindowsStoreShim(p)
+}
+
+// parsePythonVersion 解析 `python --version` 输出（形如 "Python 3.12.1"）的主次版本号
+func parsePythonVersion(versionOutput string) (major, minor int, ok bool) {
+	fields := strings.Fields(strings.TrimSpace(versionOutput))
+	if len(fields) < 2 || fields[0] != "Python" {
+		return 0, 0, false
+	}
+	parts := strings.Split(fields[1], ".")
+	if len(parts) < 2 {
+		return 0, 0, false
+	}
+	major, err1 := strconv.Atoi(parts[0])
+	minor, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil {
+		return 0, 0, false
+	}
+	return major, minor, true
+}
+
+// pythonVersionMeets 判断版本输出是否满足最低要求
+func pythonVersionMeets(versionOutput string, minMajor, minMinor int) bool {
+	major, minor, ok := parsePythonVersion(versionOutput)
+	if !ok {
+		// 无法解析时不误报（例如某些发行版的非标准输出）
+		return true
+	}
+	if major != minMajor {
+		return major > minMajor
+	}
+	return minor >= minMinor
+}
+
 // getPythonVersion 获取 Python 版本
 func getPythonVersion(python string) string {
-	out, err := exec.Command(python, "--version").Output()
+	cmd := exec.Command(python, "--version")
+	setHideWindow(cmd)
+	// 部分 Python 将版本输出到 stderr（旧版），合并读取
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return ""
 	}
@@ -187,8 +247,9 @@ func checkPythonPackage(python, moduleName string) (bool, string) {
 // CheckPythonEnv 检测 Python 环境及依赖包状态
 func CheckPythonEnv() *PythonEnvResult {
 	result := &PythonEnvResult{
-		Packages: make([]PythonPackage, len(requiredPackages)),
-		Missing:  []string{},
+		Packages:         make([]PythonPackage, len(requiredPackages)),
+		Missing:          []string{},
+		MinPythonVersion: fmt.Sprintf("%d.%d", minPythonMajor, minPythonMinor),
 	}
 	copy(result.Packages, requiredPackages)
 
@@ -198,7 +259,21 @@ func CheckPythonEnv() *PythonEnvResult {
 	}
 	result.PythonFound = true
 	result.PythonPath = python
+	result.IsStorePython = isWindowsStorePython(python)
 	result.Version = getPythonVersion(python)
+	result.Runnable = result.Version != ""
+	result.MeetsRequirement = result.Runnable && pythonVersionMeets(result.Version, minPythonMajor, minPythonMinor)
+
+	// Store shim 或无法执行的 Python 无法可靠运行 pip / 检测包，
+	// 直接列出必需包清单，由前端引导用户先修复 Python 本体
+	if result.IsStorePython || !result.Runnable {
+		for _, pkg := range result.Packages {
+			if pkg.Required {
+				result.Missing = append(result.Missing, pkg.Name)
+			}
+		}
+		return result
+	}
 
 	allReady := true
 	ready := true
@@ -215,13 +290,19 @@ func CheckPythonEnv() *PythonEnvResult {
 			}
 		}
 	}
-	result.AllReady = allReady
-	result.Ready = ready
+	// 版本低于 3.10 时即使包已安装也认为环境未就绪（onnxruntime 等要求 3.10+）
+	result.AllReady = allReady && result.MeetsRequirement
+	result.Ready = ready && result.MeetsRequirement
 	return result
 }
 
 // InstallPythonPackages 安装指定的 Python 包，返回实时输出
 func InstallPythonPackages(python string, packages []string, onOutput func(string)) error {
+	// Windows Store shim 无法运行 pip（会触发 exit status 9009），直接给出可操作的指引。
+	// WindowsApps 路径本身即足以判定，无需依赖 GOOS（也便于测试）。
+	if pathIsWindowsStoreShim(python) {
+		return fmt.Errorf("检测到 Windows Store 版 Python（%s），它不支持命令行 pip 安装（会导致 exit status 9009）。请卸载后从 https://www.python.org/downloads/ 安装 Python %d.%d+ 并勾选 \"Add Python to PATH\"，重启本应用后重试", python, minPythonMajor, minPythonMinor)
+	}
 	args := append([]string{"-m", "pip", "install"}, packages...)
 	cmd := exec.Command(python, args...)
 	cmd.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8")

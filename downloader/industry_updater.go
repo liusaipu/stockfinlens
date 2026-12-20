@@ -57,10 +57,7 @@ func UpdateIndustryDatabase(dataDir string) (*IndustryUpdateResult, error) {
 
 	output, err := cmd.Output()
 	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok && len(exitErr.Stderr) > 0 {
-			return nil, fmt.Errorf("行业数据库更新脚本执行失败: %v, stderr: %s", err, string(exitErr.Stderr))
-		}
-		return nil, fmt.Errorf("行业数据库更新脚本执行失败: %v", err)
+		return nil, wrapPythonExecErr("行业数据库更新脚本执行", err)
 	}
 	var result IndustryUpdateResult
 	if err := json.Unmarshal(output, &result); err != nil {
