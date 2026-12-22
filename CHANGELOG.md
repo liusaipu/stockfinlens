@@ -1,5 +1,27 @@
 # Changelog
 
+## [v1.10.0] - 2026-12-22
+
+### 新功能 (Features)
+- **港股财报下载去 Python 化**：主链切换为 Go 原生东方财富港股 F10 接口（`downloader/eastmoney_hk.go`），未安装 Python/akshare 也能下载港股三大报表与主要指标；Python/akshare 降级为兜底数据源，字段口径与原 Python 链路完全一致（`downloader/eastmoney.go`，PR #8）。
+- **AI 投研免搜索离线模式**：未配置搜索 Key 时，AI 投研自动跳过联网搜索，基于本地已下载财报摘要（最近 5 年年报关键科目、审计意见、数据质量警告）生成离线报告并标注 `offline`；连接测试在无搜索 Key 时注明将以离线模式运行（`ai_researcher/researcher.go`、`ai_researcher/prompts.go`、`app.go`，PR #7）。
+- **首次运行 Python 依赖检测与安装引导**：识别 Windows Store 版 Python shim（避免晦涩的 exit status 9009），新增「Store shim / Python 不可执行 / 版本低于 3.10」三种引导面板；缺依赖时政策库、行业库更新与 ML 预测给出中文操作指引并优雅降级（`deps_manager.go`、`downloader/python_err.go`、`analyzer/ml_inference.go`、`frontend/src/PythonDepsModal.tsx`，PR #5）。
+
+### 改进 (Improvements)
+- **SFL 授权码获取指引**：设置页授权码输入框下方新增获取方式说明（GitHub Issues 申请），授权码为空或验证失败的提示附带同样指引（`frontend/src/Settings.tsx`、`app.go`，PR #7）。
+- **AI 设置页补齐 LLM 注册直达链接**：按当前供应商动态显示 DeepSeek / Kimi / Kimi Code 注册入口，Tavily 补充免费额度说明（`frontend/src/Settings.tsx`，PR #7）。
+- **新用户默认搜索深度改为 basic**：advanced 费用约为 basic 的 10 倍，默认值改为 basic 避免免费额度超额；已有配置中保存的 advanced 不受影响（`ai_researcher/config.go`，PR #7）。
+- **港股财报下载失败提示优化**：排查顺序改为「检查网络 → 稍后重试 → 安装 akshare（兜底数据源）→ CSV 导入」，不再把安装 akshare 列为首要建议（`downloader/eastmoney.go`，PR #8）。
+
+### 文档 (Docs)
+- 新增真实生成的样例财报透视报告与 A-Score 设计文章（`docs/samples/sample-report-603501.md`、`docs/articles/ascore-design.md`，PR #4）。
+- 界面预览新增财报透镜报告浏览演示 GIF（`README.md`、`docs/screenshots/demo.gif`，PR #6）。
+
+### 测试 (Tests)
+- 新增 `downloader/eastmoney_hk_test.go`：httptest mock 覆盖科目映射、合并科目、按年聚合覆盖语义、指标覆盖与百分比转小数、年份裁剪、接口失败容错（PR #8）。
+- 新增 `ai_researcher/ai_researcher_test.go` 与 `frontend/src/AIResearchPanel.test.ts`：覆盖离线模式、默认 search_depth、无搜索 Key 的连接测试标注（PR #7）。
+- 新增 `deps_manager_test.go`、`downloader/python_err_test.go`、`analyzer/report_module_python_hint_test.go`、`frontend/src/PythonDepsModal.test.tsx`：覆盖 Python 版本解析、Store shim 识别、错误提示转换与引导面板（PR #5）。
+
 ## [v1.9.9] - 2026-12-20
 
 ### 文档 (Docs)
