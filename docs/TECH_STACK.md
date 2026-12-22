@@ -12,7 +12,7 @@
 | 图表 | Apache ECharts、lightweight-charts、recharts | `^6.0.0`、`^5.1.0`、`^2.10.0` |
 | Markdown 渲染 | react-markdown + rehype/rehype 插件 | `^10.1.0` |
 | ML 推理 | Python 3 + ONNX Runtime + scikit-learn + numpy | 运行时通过 `deps_manager.go` 自动检测 |
-| 数据获取 | 东方财富 API、腾讯财经接口、StockFinLens Pro、Yahoo、akshare（港股）、同花顺 CSV/Excel 导入 |
+| 数据获取 | 东方财富 API（含港股 F10 财报）、腾讯财经接口、StockFinLens Pro、Yahoo、akshare（港股财报兜底）、同花顺 CSV/Excel 导入 |
 | Excel/CSV | `github.com/xuri/excelize/v2`、标准库 `encoding/csv` | excelize `v2.10.1` |
 | 通知 | `git.sr.ht/~jackmordaunt/go-toast/v2`（Windows Toast）| `v2.0.3` |
 

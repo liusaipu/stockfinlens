@@ -40,7 +40,8 @@ type FinancialReportData struct {
 }
 
 // DownloadFinancialReports 从东方财富下载指定股票的所有年报财务数据
-// 东方财富失败时自动尝试腾讯财经作为备用数据源
+// A 股：东方财富失败时自动尝试腾讯财经作为备用数据源
+// 港股：优先东方财富港股 F10 接口（Go 原生），失败时回退 Python/akshare 脚本
 // maxYears 可选，默认为 5 年
 func DownloadFinancialReports(ctx context.Context, market, code string, maxYears ...int) (*FinancialReportData, error) {
 	limit := 5
@@ -49,12 +50,16 @@ func DownloadFinancialReports(ctx context.Context, market, code string, maxYears
 	}
 
 	if strings.ToUpper(market) == "HK" {
-		// 港股通过 Python 脚本获取
-		result, err := fetchHKFinancialsFromPython(code, limit)
+		// 港股：优先 Go 原生东财 F10 接口，失败时回退 Python/akshare 脚本兜底
+		result, err := downloadHKFinancialsFromEastMoney(ctx, code, limit)
 		if err == nil {
 			return result, nil
 		}
-		return nil, fmt.Errorf("港股财报下载失败:\n%v\n\n建议:\n1. 检查网络连接\n2. 确保已安装 akshare\n3. 使用CSV导入功能手动导入财报数据", err)
+		result, err2 := fetchHKFinancialsFromPython(code, limit)
+		if err2 == nil {
+			return result, nil
+		}
+		return nil, fmt.Errorf("港股财报下载失败:\n\n【东方财富】%v\n\n【Python/akshare 兜底】%v\n\n建议:\n1. 检查网络连接\n2. 稍后重试\n3. 确保本机 Python 环境已安装 akshare（兜底数据源需要）\n4. 使用CSV导入功能手动导入财报数据", err, err2)
 	}
 
 	// 先尝试东方财富
