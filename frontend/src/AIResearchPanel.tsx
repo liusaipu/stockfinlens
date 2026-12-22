@@ -20,11 +20,12 @@ const sentimentMap: Record<string, { label: string; color: string }> = {
   negative: { label: '谨慎', color: '#ef4444' },
 }
 
-function isConfigured(cfg: ai_researcher.AIConfig | null): boolean {
+// isConfigured 判断 AI 投研是否可用：只需启用开关 + LLM Key；
+// 搜索 Key 选填，不填则离线生成（不联网搜索）
+export function isConfigured(cfg: ai_researcher.AIConfig | null): boolean {
   if (!cfg) return false
   if (!cfg.enabled) return false
   if (!cfg.llm_api_key) return false
-  if (!cfg.search_api_key) return false
   return true
 }
 
@@ -172,10 +173,11 @@ export function AIResearchPanel({ symbol, name, report, loading, error, progress
           </div>
           <div className="ai-research-empty-hint">
             请在右上角设置 →「AI 投研」中启用功能，<br />
-            并填写 LLM（Kimi / DeepSeek）和 Tavily 搜索 API Key
+            并填写 LLM（Kimi / DeepSeek）API Key
           </div>
           <div className="ai-research-empty-hint" style={{ marginTop: 8 }}>
-            Tavily 免费额度通常足够个人使用，注册地址：<br />
+            Tavily 搜索 Key 选填，不填则离线生成（不联网搜索）；<br />
+            免费额度通常足够个人使用，注册地址：<br />
             <a href="https://tavily.com" target="_blank" rel="noopener noreferrer">tavily.com</a>
           </div>
         </div>
@@ -193,6 +195,11 @@ export function AIResearchPanel({ symbol, name, report, loading, error, progress
 
       {report && !loading && (
         <div ref={contentRef} className="ai-research-content">
+          {report.offline && (
+            <div className="ai-research-offline-banner">
+              ⚠️ 未联网搜索：本报告基于本地已下载的财报与行情数据生成，信息可能滞后，仅供参考。
+            </div>
+          )}
           <div className="ai-research-disclaimer">
             ⚠️ AI 分析仅供参考，请以上市公司公告和官方数据为准。
           </div>

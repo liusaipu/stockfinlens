@@ -8,7 +8,7 @@
 |----|------|
 | `main` | Wails 应用生命周期、App 绑定方法、存储管理、CSV/Excel 解析、Python 依赖管理、系统托盘 |
 | `analyzer` | 纯分析逻辑，不依赖网络，输入为本地财务数据 + 外部传入的行情/舆情/可比公司数据 |
-| `ai_researcher` | AI 投研搜索：调用 Tavily 搜索互联网公开信息，通过 Kimi/DeepSeek 生成结构化投研报告 |
+| `ai_researcher` | AI 投研搜索：调用 Tavily 搜索互联网公开信息，通过 Kimi/DeepSeek 生成结构化投研报告；未配置搜索 Key 时走离线模式（跳过搜索，基于本地财报数据生成） |
 | `downloader` | 所有网络 I/O：财报下载、行情、K线、舆情、风险爬虫、外部数据获取、数据源路由 |
 | `updater` | 自动更新：GitHub Release 检测、多源下载、跨平台安装 |
 | `tray` | 系统托盘集成（macOS/Windows） |
@@ -55,7 +55,7 @@ stockfinlens/
 3. 自动更新：`startup` -> 后台检查 GitHub API -> `update:available` Event -> `UpdateModal` -> `DownloadUpdate`（gh-proxy.com 加速镜像优先）-> `ApplyUpdate`（Windows: bat 替换+重启 / macOS: open dmg）
 4. 执行分析：`AnalyzeStock` -> `analyzer.RunAnalysisWithAll` -> 生成 `AnalysisReport` -> 保存 Markdown 报告与 JSON 快照
 5. 前端读取快照恢复亮点/风险面板，读取 Markdown 渲染报告
-6. AI 投研：用户点击"AI 投研" -> `AnalyzeStockWithAI` -> `ai_researcher.Research` -> Tavily 多维度搜索 -> LLM 生成结构化报告 -> 缓存到 `data/{symbol}/ai_research_cache.json` -> 前端 `AIResearchPanel` 渲染
+6. AI 投研：用户点击"AI 投研" -> `AnalyzeStockWithAI` -> `ai_researcher.Research` -> Tavily 多维度搜索（未配置搜索 Key 时跳过搜索进入离线模式，注入本地财报摘要） -> LLM 生成结构化报告 -> 缓存到 `data/{symbol}/ai_research_cache.json` -> 前端 `AIResearchPanel` 渲染（离线报告开头标注「未联网搜索」）
 7. 市场热点：用户点击"刷新" -> `FetchHotConcepts` -> `downloader.FetchHotConceptBoard` -> 东财 API -> 综合打分排序 -> 缓存到 `data/hot_concepts/latest.json` + 归档历史 -> 前端展示 Top 20 热门概念及成分股
 
 ## 并发模型
@@ -106,9 +106,9 @@ stockfinlens/
 | 生成层 | `max_tokens` | 单次输出上限 | `8192` |
 | 生成层 | `top_p` | 采样多样性 | `1.0` |
 | 搜索层 | `search_provider` | 搜索引擎：`tavily` | `tavily` |
-| 搜索层 | `search_api_key` | Tavily API Key（兼容旧配置单 Key） | `''` |
+| 搜索层 | `search_api_key` | Tavily API Key（选填；不填则离线模式，兼容旧配置单 Key） | `''` |
 | 搜索层 | `search_api_keys` | Tavily API Key 列表，最多 5 个，自动轮询 | `[]` |
-| 搜索层 | `search_depth` | `basic` / `advanced` | `advanced` |
+| 搜索层 | `search_depth` | `basic` / `advanced`（advanced 费用约 basic 10 倍） | `basic` |
 | 搜索层 | `search_timeout` | Tavily 请求超时（秒） | `180` |
 | 搜索层 | `max_results` | 每次查询返回条数 | `20` |
 | 搜索层 | `search_recency_days` | 只搜最近 N 天 | `180` |

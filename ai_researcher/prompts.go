@@ -115,6 +115,51 @@ func UserPrompt(symbol, name string, focusRegions []string, enableSocial bool, r
 	return b.String()
 }
 
+// OfflineUserPrompt 离线模式（未配置搜索 Key）下的用户提示词。
+// 不联网搜索，仅基于本地已下载的财报与行情数据生成报告；
+// 要求 LLM 在报告中如实说明信息来源限制，不编造新闻事件。
+func OfflineUserPrompt(symbol, name string, focusRegions []string, enableSocial bool, localContext string) string {
+	var b strings.Builder
+	if name != "" {
+		b.WriteString(fmt.Sprintf("请分析 A 股股票 %s（%s）。\n\n", name, symbol))
+	} else {
+		b.WriteString(fmt.Sprintf("请分析 A 股股票 %s。\n\n", symbol))
+	}
+
+	b.WriteString("重要前提：本次分析未进行联网搜索，你没有获得任何实时新闻或公告素材。\n")
+	b.WriteString("因此：\n")
+	b.WriteString("1. 仅基于下方提供的本地财报与行情数据，以及你已有的行业知识进行分析；\n")
+	b.WriteString("2. 严禁编造具体的新闻事件、订单、处罚、日期；无法确认时效性的判断请标注\"基于历史信息与行业常识推断\"；\n")
+	b.WriteString("3. 每个模块的 summary 开头无需道歉，但 key_points 中涉及最新动态的表述需注明信息可能滞后；\n")
+	b.WriteString("4. sources 数组请留空，不要编造任何链接。\n\n")
+
+	b.WriteString("分析重点：\n")
+	b.WriteString("1. 基于本地财报数据评估公司的盈利能力、资产负债结构、现金流质量与潜在财务风险；\n")
+	b.WriteString("2. 结合行业常识分析公司的业务催化剂、政策敏感性与国际对标位置；\n")
+	b.WriteString("3. 风险事件与监管处罚维度：如本地数据中出现审计意见异常、商誉占比高、现金流恶化等信号，请明确指出。\n\n")
+
+	if len(focusRegions) > 0 {
+		b.WriteString("重点关注国际市场：")
+		b.WriteString(strings.Join(regionNames(focusRegions), "、"))
+		b.WriteString("。\n\n")
+	}
+
+	if !enableSocial {
+		b.WriteString("注意：本次分析不包含社交情绪维度。\n\n")
+	}
+
+	b.WriteString("===== 本地财报与行情数据 =====\n\n")
+	if strings.TrimSpace(localContext) == "" {
+		b.WriteString("（本地暂无该股票的已下载财报数据，请基于你对该公司及所在行业的专业知识进行分析，并在 key_points 中注明数据不足。）\n\n")
+	} else {
+		b.WriteString(localContext)
+		b.WriteString("\n\n")
+	}
+
+	b.WriteString("请直接输出 JSON。")
+	return b.String()
+}
+
 // BuildQueries 根据 symbol/name 构造 Tavily 搜索查询列表
 func BuildQueries(symbol, name string, focusRegions []string, enableSocial bool, recencyDays int) []string {
 	stockName := name
