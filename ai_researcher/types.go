@@ -22,6 +22,7 @@ type AIResearchReport struct {
 	GeneratedAt string            `json:"generated_at"` // ISO8601
 	ModelUsed   string            `json:"model_used"`
 	FromCache   bool              `json:"from_cache"`
+	Offline     bool              `json:"offline"` // true 表示未联网搜索（基于本地财报与行情数据生成）
 	Sections    []ResearchSection `json:"sections"`
 	Sources     []ResearchSource  `json:"sources"`
 }

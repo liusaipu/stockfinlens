@@ -92,6 +92,7 @@ export namespace ai_researcher {
 	    generated_at: string;
 	    model_used: string;
 	    from_cache: boolean;
+	    offline: boolean;
 	    sections: ResearchSection[];
 	    sources: ResearchSource[];
 	
@@ -106,6 +107,7 @@ export namespace ai_researcher {
 	        this.generated_at = source["generated_at"];
 	        this.model_used = source["model_used"];
 	        this.from_cache = source["from_cache"];
+	        this.offline = source["offline"];
 	        this.sections = this.convertValues(source["sections"], ResearchSection);
 	        this.sources = this.convertValues(source["sources"], ResearchSource);
 	    }

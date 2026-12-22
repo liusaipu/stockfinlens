@@ -184,6 +184,13 @@ async function readClipboard(): Promise<string> {
   throw new Error('无法读取剪贴板')
 }
 
+// LLM 供应商注册/申请入口，与 README「AI 投研设置指南」保持一致
+const llmRegisterInfo: Record<string, { url: string; label: string; note: string }> = {
+  deepseek: { url: 'https://platform.deepseek.com', label: 'platform.deepseek.com', note: '注册后需充值才能调用 API' },
+  kimi: { url: 'https://platform.moonshot.cn', label: 'platform.moonshot.cn', note: '注册并创建 API Key' },
+  'kimi-code': { url: 'https://kimi.com/code', label: 'kimi.com/code', note: '申请 API Key' },
+}
+
 export function Settings({ 
   settings, 
   onSettingsChange,
@@ -726,6 +733,12 @@ export function Settings({
                             placeholder="请输入授权码"
                             style={{ width: '100%', marginTop: 4 }}
                           />
+                          <div style={{ fontSize: 11, color: '#64748b', marginTop: 4 }}>
+                            授权码可联系开发者获取：
+                            <a href="https://github.com/liusaipu/stockfinlens/issues" target="_blank" rel="noopener noreferrer">
+                              在 GitHub Issues 提交申请
+                            </a>
+                          </div>
                           {sflCfg.verified && (
                             <div style={{ fontSize: 11, color: '#22c55e', marginTop: 2 }}>
                               ✅ 已验证{sflCfg.verified_at ? ` · ${sflCfg.verified_at.slice(0, 10)}` : ''}
@@ -905,6 +918,15 @@ export function Settings({
                               {showLLMKey ? '🙈' : '👁️'}
                             </button>
                           </div>
+                          {llmRegisterInfo[aiCfg.llm_provider] && (
+                            <div style={{ fontSize: 11, color: '#64748b', marginTop: 4 }}>
+                              注册/申请 Key：
+                              <a href={llmRegisterInfo[aiCfg.llm_provider].url} target="_blank" rel="noopener noreferrer">
+                                {llmRegisterInfo[aiCfg.llm_provider].label}
+                              </a>
+                              （{llmRegisterInfo[aiCfg.llm_provider].note}）
+                            </div>
+                          )}
                         </div>
 
                         <div className="settings-item" style={{ marginTop: 8 }}>
@@ -1023,11 +1045,11 @@ export function Settings({
                         </div>
 
                         <div style={{ marginTop: 16, fontSize: 12, color: '#94a3b8' }}>
-                          搜索引擎配置（首期支持 Tavily）
+                          搜索引擎配置（选填，首期支持 Tavily）
                         </div>
 
                         <div className="settings-item" style={{ marginTop: 8 }}>
-                          <label>Tavily API Key</label>
+                          <label>Tavily API Key（选填）</label>
                           <div style={{ position: 'relative', marginTop: 4 }}>
                             <textarea
                               value={searchKeyInput}
@@ -1076,6 +1098,11 @@ export function Settings({
                             <span style={{ color: (aiCfg.search_api_keys?.length || 0) > 0 ? '#22c55e' : '#94a3b8' }}>
                               已配置 {(aiCfg.search_api_keys?.length || 0)} 个 Key
                             </span>
+                          </div>
+                          <div style={{ fontSize: 11, color: '#64748b', marginTop: 4 }}>
+                            不填则离线生成报告（跳过联网搜索，基于本地已下载财报与行情数据）。
+                            Tavily 免费额度通常足够个人使用，注册：
+                            <a href="https://tavily.com" target="_blank" rel="noopener noreferrer">tavily.com</a>
                           </div>
                         </div>
 
@@ -1224,8 +1251,8 @@ export function Settings({
                           <button
                             className="settings-data-btn"
                             onClick={handleTestAI}
-                            disabled={aiLoading || !aiCfg.enabled || !aiCfg.llm_api_key || (aiCfg.search_api_keys?.length || 0) === 0}
-                            title={!aiCfg.enabled ? '请先启用 AI 投研' : !aiCfg.llm_api_key || (aiCfg.search_api_keys?.length || 0) === 0 ? '请填写 LLM 和 Tavily API Key' : '测试连接'}
+                            disabled={aiLoading || !aiCfg.enabled || !aiCfg.llm_api_key}
+                            title={!aiCfg.enabled ? '请先启用 AI 投研' : !aiCfg.llm_api_key ? '请填写 LLM API Key' : '测试连接'}
                             style={{ whiteSpace: 'nowrap' }}
                           >
                             {aiLoading ? '测试中...' : '🔍 测试连接'}

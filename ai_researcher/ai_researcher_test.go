@@ -1,6 +1,7 @@
 package ai_researcher
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -121,6 +122,102 @@ func TestAIConfigValidate(t *testing.T) {
 		t.Error("缺少 LLM API Key 应报错")
 	}
 }
+
+// TestAIConfigValidateOffline 只配置 LLM Key（无搜索 Key）时校验应通过（离线模式）
+func TestAIConfigValidateOffline(t *testing.T) {
+	cfg := DefaultAIConfig()
+	cfg.Enabled = true
+	cfg.LLMAPIKey = "sk-test"
+	cfg.SearchAPIKey = ""
+	cfg.SearchAPIKeys = nil
+
+	if err := cfg.Validate(); err != nil {
+		t.Errorf("只配置 LLM Key 的配置应通过校验（离线模式）: %v", err)
+	}
+	if cfg.HasSearchKeys() {
+		t.Error("未配置搜索 Key 时 HasSearchKeys 应为 false")
+	}
+
+	cfg.SearchAPIKeys = []string{"tvly-a"}
+	if !cfg.HasSearchKeys() {
+		t.Error("配置搜索 Key 后 HasSearchKeys 应为 true")
+	}
+}
+
+// TestDefaultSearchDepthBasic 新用户默认搜索深度应为 basic（advanced 费用约为 10 倍）
+func TestDefaultSearchDepthBasic(t *testing.T) {
+	cfg := DefaultAIConfig()
+	if cfg.SearchDepth != "basic" {
+		t.Errorf("默认搜索深度应为 basic，实际是 %s", cfg.SearchDepth)
+	}
+
+	// 空配置 Normalize 补全默认值也应为 basic
+	empty := &AIConfig{}
+	empty.Normalize()
+	if empty.SearchDepth != "basic" {
+		t.Errorf("Normalize 补全的默认搜索深度应为 basic，实际是 %s", empty.SearchDepth)
+	}
+
+	// 已有配置（advanced）不受新默认值影响
+	existing := &AIConfig{SearchDepth: "advanced"}
+	existing.Normalize()
+	if existing.SearchDepth != "advanced" {
+		t.Errorf("已有 advanced 配置不应被覆盖，实际是 %s", existing.SearchDepth)
+	}
+}
+
+// TestNewResearcherOffline 未配置搜索 Key 时也应能创建 Researcher（离线模式）
+func TestNewResearcherOffline(t *testing.T) {
+	cfg := DefaultAIConfig()
+	cfg.Enabled = true
+	cfg.LLMAPIKey = "sk-test"
+	cfg.SearchAPIKey = ""
+	cfg.SearchAPIKeys = nil
+
+	r, err := NewResearcher(cfg, &mockStorage{})
+	if err != nil {
+		t.Fatalf("离线模式创建 Researcher 不应失败: %v", err)
+	}
+	if r == nil {
+		t.Fatal("Researcher 不应为空")
+	}
+}
+
+// TestOfflineUserPrompt 离线模式提示词应包含未联网说明与本地数据
+func TestOfflineUserPrompt(t *testing.T) {
+	local := "【利润表关键科目（年度）】\n2024 年：营业收入 10.00 亿"
+	p := OfflineUserPrompt("600519.SH", "贵州茅台", []string{"us"}, true, local)
+
+	if !strings.Contains(p, "未进行联网搜索") {
+		t.Error("离线提示词应明确说明未联网搜索")
+	}
+	if !strings.Contains(p, local) {
+		t.Error("离线提示词应包含本地财报数据")
+	}
+	if !strings.Contains(p, "sources 数组请留空") {
+		t.Error("离线提示词应要求 sources 留空，避免编造链接")
+	}
+	if !strings.Contains(p, "贵州茅台") {
+		t.Error("离线提示词应包含股票名称")
+	}
+
+	// 无本地数据时应有兜底说明
+	empty := OfflineUserPrompt("600519.SH", "贵州茅台", nil, false, "")
+	if !strings.Contains(empty, "本地暂无该股票的已下载财报数据") {
+		t.Error("无本地数据时离线提示词应有兜底说明")
+	}
+}
+
+// mockStorage 实现 cacheStorage 接口的最小测试桩
+type mockStorage struct{}
+
+func (m *mockStorage) LoadAIResearchCache(symbol string) (*AIResearchReport, error) {
+	return nil, fmt.Errorf("no cache")
+}
+func (m *mockStorage) SaveAIResearchCache(symbol string, report *AIResearchReport) error {
+	return nil
+}
+func (m *mockStorage) SaveAIConfig(cfg *AIConfig) error { return nil }
 
 func TestBuildQueries(t *testing.T) {
 	queries := BuildQueries("603501.SH", "韦尔股份", []string{"us", "jp"}, true, 90)

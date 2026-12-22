@@ -17,6 +17,8 @@ type Researcher struct {
 	storage cacheStorage
 	tavily  *TavilyClient
 	llm     *LLMClient
+	// localData 离线模式下提供本地财报/行情摘要的回调（由 app 层注入，可为 nil）
+	localData func(symbol, name string) string
 }
 
 // NewResearcher 创建编排器
@@ -53,6 +55,11 @@ func NewResearcher(cfg *AIConfig, storage cacheStorage) (*Researcher, error) {
 	}, nil
 }
 
+// SetLocalDataProvider 注入离线模式下的本地数据摘要回调
+func (r *Researcher) SetLocalDataProvider(fn func(symbol, name string) string) {
+	r.localData = fn
+}
+
 // Research 执行 AI 投研分析
 // forceRefresh 为 true 时跳过缓存，强制重新搜索分析
 func (r *Researcher) Research(ctx context.Context, symbol, name string, forceRefresh bool, progress ProgressFunc) (*AIResearchReport, error) {
@@ -78,28 +85,45 @@ func (r *Researcher) Research(ctx context.Context, symbol, name string, forceRef
 		}
 	}
 
-	// 2. 构造并执行搜索
-	emit("search", "正在搜索互联网公开信息...")
-	queries := BuildQueries(symbol, name, r.cfg.FocusRegions, r.cfg.EnableSocial, r.cfg.SearchRecencyDays)
-	results, err := r.tavily.SearchMulti(ctx, queries, IncludeDomains(), emit)
-	// 同步本轮新标记的超额 Key 到配置并持久化
-	r.syncExhaustedKeys()
-	if err != nil {
-		return nil, fmt.Errorf("搜索失败: %w", err)
+	// 2. 构造并执行搜索；未配置搜索 Key 时进入离线模式，跳过联网搜索
+	offline := !r.cfg.HasSearchKeys()
+	var results []SearchResult
+	var sources []ResearchSource
+	if offline {
+		emit("search", "未配置搜索 Key，进入离线模式：跳过联网搜索，使用本地已下载财报与行情数据")
+	} else {
+		emit("search", "正在搜索互联网公开信息...")
+		queries := BuildQueries(symbol, name, r.cfg.FocusRegions, r.cfg.EnableSocial, r.cfg.SearchRecencyDays)
+		var err error
+		results, err = r.tavily.SearchMulti(ctx, queries, IncludeDomains(), emit)
+		// 同步本轮新标记的超额 Key 到配置并持久化
+		r.syncExhaustedKeys()
+		if err != nil {
+			return nil, fmt.Errorf("搜索失败: %w", err)
+		}
+		emit("search", fmt.Sprintf("搜索完成，共获取 %d 条结果", len(results)))
+
+		// 3. 过滤低质量/垃圾搜索结果，避免污染 LLM 输入和参考来源
+		results = filterSearchResults(results)
+		emit("search", fmt.Sprintf("过滤后剩余 %d 条有效结果", countSearchItems(results)))
+
+		// 4. 去重、汇总来源（按相关性、时效性、可信度过滤）
+		sources = collectSources(results, symbol, name, r.cfg.SearchRecencyDays)
 	}
-	emit("search", fmt.Sprintf("搜索完成，共获取 %d 条结果", len(results)))
-
-	// 3. 过滤低质量/垃圾搜索结果，避免污染 LLM 输入和参考来源
-	results = filterSearchResults(results)
-	emit("search", fmt.Sprintf("过滤后剩余 %d 条有效结果", countSearchItems(results)))
-
-	// 4. 去重、汇总来源（按相关性、时效性、可信度过滤）
-	sources := collectSources(results, symbol, name, r.cfg.SearchRecencyDays)
 
 	// 5. 调用 LLM
 	emit("llm", "正在调用大模型生成投研报告...")
 	systemPrompt := SystemPrompt(r.cfg.OutputLanguage)
-	userPrompt := UserPrompt(symbol, name, r.cfg.FocusRegions, r.cfg.EnableSocial, results)
+	var userPrompt string
+	if offline {
+		localContext := ""
+		if r.localData != nil {
+			localContext = r.localData(symbol, name)
+		}
+		userPrompt = OfflineUserPrompt(symbol, name, r.cfg.FocusRegions, r.cfg.EnableSocial, localContext)
+	} else {
+		userPrompt = UserPrompt(symbol, name, r.cfg.FocusRegions, r.cfg.EnableSocial, results)
+	}
 
 	content, err := r.llm.Complete(
 		ctx,
@@ -114,7 +138,7 @@ func (r *Researcher) Research(ctx context.Context, symbol, name string, forceRef
 		return nil, fmt.Errorf("LLM 分析失败: %w", err)
 	}
 
-	// 5. 解析 JSON
+	// 6. 解析 JSON
 	emit("parse", "正在解析结构化报告...")
 	parsed, err := parseLLMOutput(content)
 	if err != nil {
@@ -127,11 +151,12 @@ func (r *Researcher) Research(ctx context.Context, symbol, name string, forceRef
 		GeneratedAt: time.Now().Format(time.RFC3339),
 		ModelUsed:   r.cfg.LLMModel,
 		FromCache:   false,
+		Offline:     offline,
 		Sections:    parsed.Sections,
 		Sources:     mergeSources(parsed.Sources, sources),
 	}
 
-	// 6. 保存缓存
+	// 7. 保存缓存
 	emit("cache", "正在保存分析结果...")
 	if err := r.cache.Set(symbol, report); err != nil {
 		// 缓存失败不影响主流程
@@ -173,21 +198,24 @@ func (r *Researcher) TestConnection() (*TestConnectionResult, error) {
 		return &TestConnectionResult{Success: false, Message: "AI 投研功能未启用：请先打开上方「启用 AI 投研」开关，再填写 API Key 并测试连接"}, nil
 	}
 
-	// 先测试 Tavily，并收集每个 Key 的状态
-	keyStatuses := r.tavily.TestKeys()
-	hasUsableKey := false
-	for _, s := range keyStatuses {
-		if s.Status == "ok" {
-			hasUsableKey = true
-			break
+	// 先测试 Tavily，并收集每个 Key 的状态；未配置搜索 Key 时跳过（离线模式）
+	var keyStatuses []TavilyKeyStatus
+	if r.cfg.HasSearchKeys() {
+		keyStatuses = r.tavily.TestKeys()
+		hasUsableKey := false
+		for _, s := range keyStatuses {
+			if s.Status == "ok" {
+				hasUsableKey = true
+				break
+			}
 		}
-	}
-	if !hasUsableKey {
-		msg := "Tavily 搜索连接失败: 未配置可用 Key"
-		if len(keyStatuses) > 0 {
-			msg = fmt.Sprintf("Tavily 搜索连接失败: %s", formatKeyStatuses(keyStatuses))
+		if !hasUsableKey {
+			msg := "Tavily 搜索连接失败: 未配置可用 Key"
+			if len(keyStatuses) > 0 {
+				msg = fmt.Sprintf("Tavily 搜索连接失败: %s", formatKeyStatuses(keyStatuses))
+			}
+			return &TestConnectionResult{Success: false, Message: msg, SearchKeyStatuses: keyStatuses}, nil
 		}
-		return &TestConnectionResult{Success: false, Message: msg, SearchKeyStatuses: keyStatuses}, nil
 	}
 
 	// 再测试 LLM
@@ -195,6 +223,9 @@ func (r *Researcher) TestConnection() (*TestConnectionResult, error) {
 		return &TestConnectionResult{Success: false, Message: fmt.Sprintf("LLM 连接失败: %v", err), SearchKeyStatuses: keyStatuses}, nil
 	}
 
+	if len(keyStatuses) == 0 {
+		return &TestConnectionResult{Success: true, Message: "连接成功（未配置搜索 Key，AI 投研将以离线模式生成报告：跳过联网搜索，基于本地财报与行情数据）"}, nil
+	}
 	return &TestConnectionResult{Success: true, Message: "连接成功", SearchKeyStatuses: keyStatuses}, nil
 }
 

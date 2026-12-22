@@ -3612,6 +3612,8 @@ func (a *App) AnalyzeStockWithAI(symbol string, name string, forceRefresh bool) 
 	if err != nil {
 		return nil, fmt.Errorf("初始化 AI 投研失败: %w", err)
 	}
+	// 离线模式（未配置搜索 Key）下注入本地财报数据摘要
+	researcher.SetLocalDataProvider(a.buildAILocalContext)
 
 	// 创建可取消的上下文，并存储取消函数
 	ctx, cancel := context.WithCancel(context.Background())
@@ -3644,6 +3646,72 @@ func (a *App) AnalyzeStockWithAI(symbol string, name string, forceRefresh bool) 
 		return nil, err
 	}
 	return report, nil
+}
+
+// buildAILocalContext 为 AI 投研离线模式生成该股票本地已下载财报数据的摘要文本。
+// 数据来自用户此前通过「财报下载」保存的本地报表，非实时数据。
+func (a *App) buildAILocalContext(symbol, name string) string {
+	if a.storage == nil {
+		return ""
+	}
+	fd, err := analyzer.LoadFinancialData(a.storage.DataDir(), symbol)
+	if err != nil || fd == nil || len(fd.Years) == 0 {
+		return ""
+	}
+
+	yi := func(v float64) string { return fmt.Sprintf("%.2f 亿", v/1e8) }
+
+	var b strings.Builder
+	if name != "" {
+		b.WriteString(fmt.Sprintf("股票：%s（%s）\n", name, symbol))
+	} else {
+		b.WriteString(fmt.Sprintf("股票代码：%s\n", symbol))
+	}
+
+	years := fd.Years
+	if len(years) > 5 {
+		years = years[:5] // 只取最近 5 个年报期间，控制提示词长度
+	}
+	b.WriteString(fmt.Sprintf("已下载年报期间：%s（均为本地数据，非实时）\n\n", strings.Join(fd.Years, "、")))
+
+	b.WriteString("【利润表关键科目（年度）】\n")
+	for _, y := range years {
+		revenue := fd.GetValueOrZero(fd.IncomeStatement, "营业收入", y)
+		parentProfit := fd.GetValueOrZero(fd.IncomeStatement, "归母净利润", y)
+		netProfit := fd.GetValueOrZero(fd.IncomeStatement, "净利润", y)
+		b.WriteString(fmt.Sprintf("%s 年：营业收入 %s，归母净利润 %s，净利润 %s\n", y, yi(revenue), yi(parentProfit), yi(netProfit)))
+	}
+
+	b.WriteString("\n【资产负债表关键科目（年度）】\n")
+	for _, y := range years {
+		asset := fd.GetValueOrZero(fd.BalanceSheet, "资产合计", y)
+		liability := fd.GetValueOrZero(fd.BalanceSheet, "负债合计", y)
+		goodwill := fd.GetValueOrZero(fd.BalanceSheet, "商誉", y)
+		b.WriteString(fmt.Sprintf("%s 年：资产总计 %s，负债总计 %s，商誉 %s\n", y, yi(asset), yi(liability), yi(goodwill)))
+	}
+
+	b.WriteString("\n【现金流量表关键科目（年度）】\n")
+	for _, y := range years {
+		ocf := fd.GetValueOrZero(fd.CashFlow, "经营活动产生的现金流量净额", y)
+		b.WriteString(fmt.Sprintf("%s 年：经营活动现金流量净额 %s\n", y, yi(ocf)))
+	}
+
+	if len(fd.AuditOpinions) > 0 {
+		b.WriteString("\n【审计意见】\n")
+		for _, y := range fd.Years {
+			if op, ok := fd.AuditOpinions[y]; ok && op != nil {
+				b.WriteString(fmt.Sprintf("%s 年：%s\n", y, op.Opinion))
+			}
+		}
+	}
+
+	if len(fd.QualityWarnings) > 0 {
+		b.WriteString("\n【数据质量警告】\n")
+		for _, w := range fd.QualityWarnings {
+			b.WriteString("- " + w + "\n")
+		}
+	}
+	return b.String()
 }
 
 // CancelAIResearch 取消指定股票的 AI 投研分析
@@ -3778,12 +3846,12 @@ type SFLVerifyResult struct {
 // VerifySFLToken 验证授权码是否有效
 func (a *App) VerifySFLToken(token string) (*SFLVerifyResult, error) {
 	if token == "" {
-		return &SFLVerifyResult{Success: false, Message: "授权码不能为空"}, nil
+		return &SFLVerifyResult{Success: false, Message: "授权码不能为空。授权码可联系开发者获取：https://github.com/liusaipu/stockfinlens/issues"}, nil
 	}
 	realToken := decodeToken(token)
 	client := downloader.NewSFLClient(realToken)
 	if err := client.VerifyToken(a.ctx); err != nil {
-		return &SFLVerifyResult{Success: false, Message: fmt.Sprintf("验证失败: %v", err)}, nil
+		return &SFLVerifyResult{Success: false, Message: fmt.Sprintf("验证失败: %v。授权码可联系开发者获取：https://github.com/liusaipu/stockfinlens/issues", err)}, nil
 	}
 	return &SFLVerifyResult{Success: true, Message: "验证通过，授权码有效"}, nil
 }

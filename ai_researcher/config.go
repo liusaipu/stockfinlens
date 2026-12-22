@@ -54,7 +54,7 @@ func DefaultAIConfig() *AIConfig {
 		MaxTokens:         8192,
 		TopP:              1.0,
 		SearchProvider:    "tavily",
-		SearchDepth:       "advanced",
+		SearchDepth:       "basic", // advanced 费用约为 basic 的 10 倍，新用户默认 basic 避免免费额度快速耗尽
 		SearchTimeout:     180,
 		MaxResults:        20,
 		SearchRecencyDays: 180,
@@ -138,7 +138,8 @@ func (c *AIConfig) Normalize() {
 		c.SearchAPIKey = ""
 	}
 	if c.SearchDepth == "" {
-		c.SearchDepth = "advanced"
+		// 只补全新配置的默认值；已保存的 advanced 保持不变
+		c.SearchDepth = "basic"
 	}
 	if c.SearchTimeout <= 0 {
 		c.SearchTimeout = 180
@@ -171,6 +172,7 @@ func (c *AIConfig) Normalize() {
 }
 
 // Validate 校验配置是否可用
+// 搜索 Key 为选填：只配置 LLM Key 时以离线模式运行（跳过联网搜索）
 func (c *AIConfig) Validate() error {
 	if !c.Enabled {
 		return nil
@@ -187,10 +189,10 @@ func (c *AIConfig) Validate() error {
 	if c.LLMModel == "" {
 		return fmt.Errorf("LLM 模型未配置")
 	}
-	// 同时兼容 SearchAPIKeys 数组和旧的 SearchAPIKey 单字段
-	hasKey := len(c.SearchAPIKeys) > 0 || c.SearchAPIKey != ""
-	if !hasKey {
-		return fmt.Errorf("搜索引擎 API Key 未配置")
-	}
 	return nil
+}
+
+// HasSearchKeys 返回是否配置了可用的搜索 Key（决定联网搜索还是离线模式）
+func (c *AIConfig) HasSearchKeys() bool {
+	return len(c.SearchAPIKeys) > 0 || c.SearchAPIKey != ""
 }

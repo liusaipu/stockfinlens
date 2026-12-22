@@ -237,6 +237,17 @@ body.light .ai-research-progress-stage {
   font-size: 12px;
 }
 
+.ai-research-offline-banner {
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.3);
+  border-radius: 6px;
+  color: #f87171;
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .ai-research-sections {
   display: flex;
   flex-direction: column;
@@ -441,6 +452,12 @@ body.light .ai-research-disclaimer {
   background: rgba(245, 158, 11, 0.08);
   border-color: rgba(245, 158, 11, 0.2);
   color: #b45309;
+}
+
+body.light .ai-research-offline-banner {
+  background: rgba(239, 68, 68, 0.08);
+  border-color: rgba(239, 68, 68, 0.25);
+  color: #b91c1c;
 }
 
 body.light .ai-research-sources {
