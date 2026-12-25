@@ -145,9 +145,12 @@ Python 脚本与模型文件的路径解析采用 **4 级回退**：
 仅查 PATH 会命中系统自带的 `/usr/bin/python3`（3.9.x），找不到用户通过
 python.org / Homebrew / pyenv 安装的 Python 3.10+。
 
-候选按以下顺序收集、去重（按符号链接解析后去重），逐个实际运行 `--version` 探测版本：
+候选按以下顺序收集、去重（按符号链接解析后去重），逐个实际运行 `--version` 探测版本，
+并对可执行的候选（Windows Store shim 除外）用一条 `python -c "import onnxruntime, sklearn, numpy, pandas, akshare"`
+合并探测必需依赖是否齐全（4 秒超时，结果按可执行文件路径+mtime 做进程内缓存）：
 
-1. `STOCKFINLENS_PYTHON` 环境变量（用户显式指定，最高优先级，设置后不再探测其他候选）
+1. `STOCKFINLENS_PYTHON` 环境变量（用户显式指定，最高优先级，设置后不再探测其他候选，
+   也不校验版本、不筛选依赖）
 2. 项目/应用自带 `.venv`（exeDir、`.app` 同级目录、`Contents/Resources`、仓库根目录）
 3. macOS/Linux 常见安装位置：
    `/Library/Frameworks/Python.framework/Versions/*/bin/python3` 与
@@ -158,8 +161,20 @@ python.org / Homebrew / pyenv 安装的 Python 3.10+。
 5. 当前进程 PATH（`exec.LookPath`）
 6. Windows：python.org 用户级/系统级安装路径、`where python`、PATH，Windows Store shim 排最后
 
-排序规则：满足最低版本（3.10+）的在前；组内 `.venv` 优先，其余按版本数值降序；
-版本无法解析的排最后。若全部低于 3.10，返回版本最高的一个并在检测弹窗中列出全部已发现解释器。
+排序规则（依次比较，前者优先）：
+
+1. **必需依赖齐全**的在前（修复 v1.10.1 回归：不再选中没有依赖的空高版本解释器）；
+2. 同档内满足最低版本（3.10+）的在前；
+3. 同档内**稳定正式版**（3.x 且 ≤3.14、非 alpha/beta/rc）优先于预发布/无稳定 wheel 生态的版本
+   （预发布版没有 cp3xx wheel，无法 pip 安装 onnxruntime 等依赖）；
+4. 同档内 `.venv` 优先（加分项，不能压过依赖齐全与显式 override）；
+5. 版本号可解析的在前，其余按版本数值降序（3.15 > 3.9）。
+
+若全部低于 3.10，返回版本最高的一个并在检测弹窗中列出全部已发现解释器。
+检测弹窗在选中解释器缺包时，还会交叉扫描其余解释器：发现已装齐依赖的解释器时
+给出 `STOCKFINLENS_PYTHON=<路径>` 的可操作提示（`PythonEnvResult.SuggestedPython/SuggestedHint`）。
+依赖安装（`InstallPythonPackages`）会先确认 pip 可用（缺失时尝试 `ensurepip --upgrade`），
+非 venv 环境自动加 `--user`，失败时把 pip 输出尾部（最后 4KB）附进错误信息。
 
 ## Windows 编码与输出
 

@@ -242,6 +242,20 @@ export function PythonDepsModal({ isOpen, onClose }: PythonDepsModalProps) {
               </p>
             )}
 
+            {!result.allReady && result.suggestedHint && (
+              <div className="python-deps-panel" style={{
+                borderRadius: 8,
+                padding: 12,
+                marginBottom: 16,
+                fontSize: 13,
+                lineHeight: 1.7,
+                borderLeft: '3px solid #4ade80',
+              }}>
+                <strong style={{ color: '#4ade80' }}>💡 检测到其他已装齐依赖的解释器</strong><br/>
+                {result.suggestedHint}
+              </div>
+            )}
+
             {!result.allReady && missingRequired.length === 0 && missingOptional.length > 0 && (
               <p style={{ color: '#fbbf24' }}>
                 ℹ️ 缺少 {missingOptional.length} 个可选包，核心功能不受影响。

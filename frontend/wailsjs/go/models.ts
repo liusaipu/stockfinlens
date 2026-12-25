@@ -1805,6 +1805,8 @@ export namespace main {
 	    ready: boolean;
 	    missing: string[];
 	    foundPythons: string[];
+	    suggestedPython: string;
+	    suggestedHint: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new PythonEnvResult(source);
@@ -1824,6 +1826,8 @@ export namespace main {
 	        this.ready = source["ready"];
 	        this.missing = source["missing"];
 	        this.foundPythons = source["foundPythons"];
+	        this.suggestedPython = source["suggestedPython"];
+	        this.suggestedHint = source["suggestedHint"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
