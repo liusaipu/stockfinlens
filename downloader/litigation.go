@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"time"
+
+	"github.com/liusaipu/stockfinlens/pyexec"
 )
 
 // LitigationInfo 诉讼/担保/资金占用信息
@@ -85,8 +87,6 @@ func resolveLitigationScriptPath() string {
 }
 
 func resolveLitigationPython() string {
-	if runtime.GOOS == "windows" {
-		return "python"
-	}
-	return "python3"
+	// 与环境检测共用同一套解释器发现逻辑（pyexec）
+	return pyexec.FindOrFallback(pyexec.MinMajor, pyexec.MinMinor)
 }

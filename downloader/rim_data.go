@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"time"
+
+	"github.com/liusaipu/stockfinlens/pyexec"
 )
 
 // RIMExternalData Python脚本返回的原始数据
@@ -77,47 +79,10 @@ func fetchRIMScriptPath() string {
 	return filepath.Join(base, "..", "scripts", "fetch_rim_data.py")
 }
 
-// resolvePythonExecutable 优先使用项目 .venv 中的 Python
+// resolvePythonExecutable 与环境检测共用同一套解释器发现逻辑（pyexec），
+// 覆盖 GUI 启动时 PATH 极简的 macOS 场景，按版本号筛选 >= 3.10
 func resolvePythonExecutable() string {
-	// Priority 1: Direct check in executable directory (for packaged Windows app)
-	if exe, err := os.Executable(); err == nil {
-		exeDir := filepath.Dir(exe)
-		venvPython := filepath.Join(exeDir, ".venv", "bin", "python3")
-		if _, err := os.Stat(venvPython); err == nil {
-			return venvPython
-		}
-		venvPythonWin := filepath.Join(exeDir, ".venv", "Scripts", "python.exe")
-		if _, err := os.Stat(venvPythonWin); err == nil {
-			return venvPythonWin
-		}
-		// macOS .app bundle: .venv 在 Contents/Resources 内部
-		resourcesDir := filepath.Join(exeDir, "..", "Resources")
-		venvPython = filepath.Join(resourcesDir, ".venv", "bin", "python3")
-		if _, err := os.Stat(venvPython); err == nil {
-			return venvPython
-		}
-	}
-
-	_, b, _, _ := runtime.Caller(0)
-	base := filepath.Dir(b)
-	root := findProjectRootByMarker(base, filepath.Join("scripts", "fetch_rim_data.py"))
-	if root != "" {
-		// Windows: .venv\Scripts\python.exe
-		// Unix: .venv/bin/python3
-		venvPython := filepath.Join(root, ".venv", "bin", "python3")
-		if _, err := os.Stat(venvPython); err == nil {
-			return venvPython
-		}
-		venvPythonWin := filepath.Join(root, ".venv", "Scripts", "python.exe")
-		if _, err := os.Stat(venvPythonWin); err == nil {
-			return venvPythonWin
-		}
-	}
-	// Windows fallback
-	if runtime.GOOS == "windows" {
-		return "python"
-	}
-	return "python3"
+	return pyexec.FindOrFallback(pyexec.MinMajor, pyexec.MinMinor)
 }
 
 // FetchRIMExternalData 调用 Python 脚本获取 RIM 外部数据

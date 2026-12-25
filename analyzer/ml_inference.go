@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/liusaipu/stockfinlens/pyexec"
 )
 
 // MLSentimentPrediction A 舆情+量价高频预警结果
@@ -145,94 +147,10 @@ func mlInferenceScriptPath() string {
 }
 
 func resolveMLPythonExecutable() string {
-	for _, root := range projectRootCandidates() {
-		// Windows: .venv\Scripts\python.exe
-		// Unix: .venv/bin/python3
-		venvPython := filepath.Join(root, ".venv", "bin", "python3")
-		if _, err := os.Stat(venvPython); err == nil {
-			return venvPython
-		}
-		venvPythonWin := filepath.Join(root, ".venv", "Scripts", "python.exe")
-		if _, err := os.Stat(venvPythonWin); err == nil {
-			return venvPythonWin
-		}
-	}
-
-	// macOS .app bundle: 检查 .app 同级目录下的 .venv
-	if exe, err := os.Executable(); err == nil {
-		exe, _ = filepath.EvalSymlinks(exe)
-		exeDir := filepath.Dir(exe)
-		if parent := appBundleParentDir(exeDir); parent != "" {
-			venvPython := filepath.Join(parent, ".venv", "bin", "python3")
-			if _, err := os.Stat(venvPython); err == nil {
-				return venvPython
-			}
-		}
-		// macOS .app bundle: 检查 Contents/Resources 下的 .venv
-		resourcesDir := filepath.Join(exeDir, "..", "Resources")
-		venvPython := filepath.Join(resourcesDir, ".venv", "bin", "python3")
-		if _, err := os.Stat(venvPython); err == nil {
-			return venvPython
-		}
-	}
-
-	// Windows: 尝试多个可能的 Python 路径
-	if runtime.GOOS == "windows" {
-		// 常见 Python 安装路径
-		pythonPaths := []string{
-			`C:\Python314\python.exe`,
-			`C:\Python313\python.exe`,
-			`C:\Python312\python.exe`,
-			`C:\Python311\python.exe`,
-			`C:\Python310\python.exe`,
-			`C:\Python39\python.exe`,
-			`C:\Program Files\Python314\python.exe`,
-			`C:\Program Files\Python313\python.exe`,
-			`C:\Program Files\Python312\python.exe`,
-			`C:\Program Files\Python311\python.exe`,
-			`C:\Program Files\Python310\python.exe`,
-			`C:\Program Files\Python39\python.exe`,
-		}
-
-		for _, p := range pythonPaths {
-			if _, err := os.Stat(p); err == nil {
-				return p
-			}
-		}
-
-		// 尝试使用 where 命令查找，优先非 Windows Store 路径
-		if out, err := exec.Command("where", "python").Output(); err == nil {
-			paths := strings.Split(strings.TrimSpace(string(out)), "\n")
-			var storeShim string
-			for _, p := range paths {
-				p = strings.TrimSpace(p)
-				if p == "" {
-					continue
-				}
-				// Windows Store shim 无法非交互执行，仅在无其他选择时使用
-				if strings.Contains(strings.ToLower(p), `windowsapps`) {
-					if storeShim == "" {
-						storeShim = p
-					}
-					continue
-				}
-				return p
-			}
-			if storeShim != "" {
-				return storeShim
-			}
-		}
-
-		// 最后 fallback 到命令名
-		candidates := []string{"python", "python3", "py"}
-		for _, py := range candidates {
-			if _, err := exec.LookPath(py); err == nil {
-				return py
-			}
-		}
-		return "python"
-	}
-	return "python3"
+	// 与环境检测共用同一套发现逻辑（pyexec）：
+	// 项目 .venv → python.org/Homebrew/pyenv 等常见位置 → 登录 shell PATH → 当前 PATH，
+	// 按版本号筛选 >= 3.10；找不到时退回命令名让 exec 报错
+	return pyexec.FindOrFallback(pyexec.MinMajor, pyexec.MinMinor)
 }
 
 // callMLInference 调用 Python 推理脚本

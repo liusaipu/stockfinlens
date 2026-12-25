@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/liusaipu/stockfinlens/pyexec"
 )
 
 // RiskCrawlerData 非财务风险爬虫结果
@@ -21,39 +23,8 @@ type RiskCrawlerData struct {
 }
 
 func resolveRiskCrawlerPython() string {
-	// Priority 1: Direct check in executable directory (for packaged Windows app)
-	if exe, err := os.Executable(); err == nil {
-		exeDir := filepath.Dir(exe)
-		venvPython := filepath.Join(exeDir, ".venv", "bin", "python3")
-		if _, err := os.Stat(venvPython); err == nil {
-			return venvPython
-		}
-		venvPythonWin := filepath.Join(exeDir, ".venv", "Scripts", "python.exe")
-		if _, err := os.Stat(venvPythonWin); err == nil {
-			return venvPythonWin
-		}
-	}
-
-	_, b, _, _ := runtime.Caller(0)
-	base := filepath.Dir(b)
-	root := findProjectRootByMarker(base, filepath.Join("ml_models", "risk_crawler.py"))
-	if root != "" {
-		// Windows: .venv\Scripts\python.exe
-		// Unix: .venv/bin/python3
-		venvPython := filepath.Join(root, ".venv", "bin", "python3")
-		if _, err := os.Stat(venvPython); err == nil {
-			return venvPython
-		}
-		venvPythonWin := filepath.Join(root, ".venv", "Scripts", "python.exe")
-		if _, err := os.Stat(venvPythonWin); err == nil {
-			return venvPythonWin
-		}
-	}
-	// Windows fallback
-	if runtime.GOOS == "windows" {
-		return "python"
-	}
-	return "python3"
+	// 与环境检测共用同一套解释器发现逻辑（pyexec）
+	return pyexec.FindOrFallback(pyexec.MinMajor, pyexec.MinMinor)
 }
 
 func riskCrawlerScriptPath() string {

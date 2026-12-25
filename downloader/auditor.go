@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"time"
+
+	"github.com/liusaipu/stockfinlens/pyexec"
 )
 
 // AuditorChangeDetail 审计机构变更详情
@@ -112,8 +114,6 @@ func resolveAuditorScriptPath() string {
 }
 
 func resolveAuditorPython() string {
-	if runtime.GOOS == "windows" {
-		return "python"
-	}
-	return "python3"
+	// 与环境检测共用同一套解释器发现逻辑（pyexec）
+	return pyexec.FindOrFallback(pyexec.MinMajor, pyexec.MinMinor)
 }

@@ -182,6 +182,18 @@ export function PythonDepsModal({ isOpen, onClose }: PythonDepsModalProps) {
               }}>
                 <strong style={{ color: '#fbbf24' }}>⚠️ Python 版本过低</strong><br/>
                 当前 {result.version || '未知版本'}，需要 Python {result.minPythonVersion}+（onnxruntime 等依赖要求）。请升级 Python 后重启本应用并重新检测。
+                {result.foundPythons && result.foundPythons.length > 1 && (
+                  <>
+                    <br/><br/>
+                    <strong>本机检测到的解释器：</strong>
+                    {result.foundPythons.map((p, i) => (
+                      <div key={i} style={{ fontSize: 12, color: '#94a3b8', wordBreak: 'break-all' }}>{p}</div>
+                    ))}
+                    <span style={{ fontSize: 12, color: '#94a3b8' }}>
+                      如以上存在 {result.minPythonVersion}+ 的解释器，可通过设置环境变量 STOCKFINLENS_PYTHON 指向它后重启本应用。
+                    </span>
+                  </>
+                )}
               </div>
             )}
 
