@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 // writeFakePython 生成一个假的 python 可执行脚本，--version 时输出指定版本
@@ -19,6 +20,40 @@ func writeFakePython(t *testing.T, dir, name, version string) string {
 		t.Fatal(err)
 	}
 	return p
+}
+
+// writeFakePythonWithDeps 生成一个假的 python 可执行脚本：
+// --version 输出指定版本；`-c import ...` 依赖探测在 depsOk 为 true 时成功。
+// 依赖状态用脚本旁边的 .deps-ok 标记文件表达，便于测试中途改变。
+func writeFakePythonWithDeps(t *testing.T, dir, name, version string, depsOk bool) string {
+	t.Helper()
+	p := writeFakePython(t, dir, name, version)
+	content := `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "Python ` + version + `"
+  exit 0
+fi
+if [ -f "$(dirname "$0")/.deps-ok" ]; then
+  exit 0
+fi
+exit 1
+`
+	if err := os.WriteFile(p, []byte(content), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if depsOk {
+		if err := os.WriteFile(filepath.Join(dir, ".deps-ok"), []byte{}, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return p
+}
+
+// resetDepsProbeCache 清空依赖探测缓存（测试用）
+func resetDepsProbeCache() {
+	depsProbeCache.Lock()
+	depsProbeCache.m = make(map[string]depsProbeEntry)
+	depsProbeCache.Unlock()
 }
 
 // TestParseVersion 验证 `python --version` 输出的解析
@@ -83,9 +118,8 @@ func TestVersionLessNumeric(t *testing.T) {
 	}
 }
 
-// TestSortByPreferencePrefersNewest 复现线上 bug 场景：
-// /usr/bin/python3 是 3.9（GUI PATH 极简时命中），Python.framework 有 3.15，
-// 排序后必须选中 3.15
+// TestSortByPreferencePrefersNewest 两个解释器都未装齐依赖时，
+// 满足版本要求的高版本仍排在前面（回归保护：版本数值降序）
 func TestSortByPreferencePrefersNewest(t *testing.T) {
 	interpreters := []Interpreter{
 		{Path: "/usr/bin/python3", Version: "Python 3.9.6", Major: 3, Minor: 9, Parsed: true},
@@ -235,5 +269,176 @@ func TestDiscoverNoDuplicatePaths(t *testing.T) {
 			t.Errorf("解释器路径重复: %s", it.Path)
 		}
 		seen[key] = true
+	}
+}
+
+// TestIsPrereleaseVersion 验证 alpha/beta/rc 预发布版本识别
+func TestIsPrereleaseVersion(t *testing.T) {
+	cases := []struct {
+		in  string
+		pre bool
+	}{
+		{"Python 3.15.0a1", true},
+		{"Python 3.14.0b2", true},
+		{"Python 3.13.0rc1", true},
+		{"Python 3.13.0RC1", true},
+		{"Python 3.15.3", false},
+		{"Python 3.12.1", false},
+		{"Python", false},
+		{"", false},
+	}
+	for _, c := range cases {
+		if got := IsPrereleaseVersion(c.in); got != c.pre {
+			t.Errorf("IsPrereleaseVersion(%q) = %v，期望 %v", c.in, got, c.pre)
+		}
+	}
+}
+
+// TestStable 稳定版判断：3.10–3.14 正式版稳定；预发布与 3.15+ 不稳定
+func TestStable(t *testing.T) {
+	cases := []struct {
+		it     Interpreter
+		stable bool
+	}{
+		{Interpreter{Major: 3, Minor: 13, Parsed: true}, true},
+		{Interpreter{Major: 3, Minor: 14, Parsed: true}, true},
+		{Interpreter{Major: 3, Minor: 9, Parsed: true}, true},
+		{Interpreter{Major: 3, Minor: 15, Parsed: true}, false},
+		{Interpreter{Major: 3, Minor: 13, Parsed: true, Prerelease: true}, false},
+		{Interpreter{Parsed: false}, false},
+	}
+	for _, c := range cases {
+		if got := c.it.Stable(); got != c.stable {
+			t.Errorf("Interpreter(%+v).Stable() = %v，期望 %v", c.it, got, c.stable)
+		}
+	}
+}
+
+// TestSortByPreferenceDepsReadyFirst 核心回归测试（v1.10.1 线上 bug）：
+// 空的 3.15 与装齐依赖的 3.9 同时存在时，必须选中装齐依赖的 3.9
+func TestSortByPreferenceDepsReadyFirst(t *testing.T) {
+	interpreters := []Interpreter{
+		{Path: "/Library/Frameworks/Python.framework/Versions/3.15/bin/python3", Version: "Python 3.15.1", Major: 3, Minor: 15, Parsed: true},
+		{Path: "/usr/bin/python3", Version: "Python 3.9.6", Major: 3, Minor: 9, Parsed: true, DepsReady: true},
+	}
+	sortByPreference(interpreters, MinMajor, MinMinor)
+	if interpreters[0].Path != "/usr/bin/python3" {
+		t.Errorf("装齐依赖的解释器应优先于空的高版本，实际首选 %s", interpreters[0].Path)
+	}
+}
+
+// TestSortByPreferenceDepsReadyBeatsVenv .venv 加分不能压过依赖齐全：
+// 空 .venv 与装齐依赖的系统解释器同时存在时，选系统解释器
+func TestSortByPreferenceDepsReadyBeatsVenv(t *testing.T) {
+	venv := Interpreter{Path: "/app/.venv/bin/python3", Version: "Python 3.12.1", Major: 3, Minor: 12, Parsed: true, Venv: true}
+	system := Interpreter{Path: "/opt/homebrew/bin/python3", Version: "Python 3.11.8", Major: 3, Minor: 11, Parsed: true, DepsReady: true}
+	interpreters := []Interpreter{venv, system}
+	sortByPreference(interpreters, MinMajor, MinMinor)
+	if interpreters[0].Path != system.Path {
+		t.Errorf("依赖齐全应优先于空 .venv，实际首选 %s", interpreters[0].Path)
+	}
+}
+
+// TestSortByPreferencePrereleaseDemoted 预发布版降权：
+// 其他条件相同（依赖齐全、均满足版本）时，稳定版排在预发布版前面
+func TestSortByPreferencePrereleaseDemoted(t *testing.T) {
+	pre := Interpreter{Path: "/py315/bin/python3", Version: "Python 3.15.0a1", Major: 3, Minor: 15, Parsed: true, Prerelease: true, DepsReady: true}
+	stable := Interpreter{Path: "/py313/bin/python3", Version: "Python 3.13.5", Major: 3, Minor: 13, Parsed: true, DepsReady: true}
+	interpreters := []Interpreter{pre, stable}
+	sortByPreference(interpreters, MinMajor, MinMinor)
+	if interpreters[0].Path != stable.Path {
+		t.Errorf("稳定版应排在预发布版前面，实际首选 %s", interpreters[0].Path)
+	}
+	// 未装齐依赖时同样降权：3.15 预发布排在 3.13 稳定版之后
+	pre.DepsReady, stable.DepsReady = false, false
+	interpreters = []Interpreter{pre, stable}
+	sortByPreference(interpreters, MinMajor, MinMinor)
+	if interpreters[0].Path != stable.Path {
+		t.Errorf("未装齐依赖时稳定版仍应排在预发布版前面，实际首选 %s", interpreters[0].Path)
+	}
+}
+
+// TestSortByPreferenceMeetsBeforeUnstable 版本不满足的稳定 3.9 与
+// 满足版本但无稳定 wheel 生态的 3.15（均未装依赖）：3.15 满足版本要求仍优先
+func TestSortByPreferenceMeetsBeforeUnstable(t *testing.T) {
+	v39 := Interpreter{Path: "/usr/bin/python3", Version: "Python 3.9.6", Major: 3, Minor: 9, Parsed: true}
+	v315 := Interpreter{Path: "/py315/bin/python3", Version: "Python 3.15.1", Major: 3, Minor: 15, Parsed: true}
+	interpreters := []Interpreter{v39, v315}
+	sortByPreference(interpreters, MinMajor, MinMinor)
+	if interpreters[0].Path != v315.Path {
+		t.Errorf("满足版本要求应优先于稳定版降权，实际首选 %s", interpreters[0].Path)
+	}
+}
+
+// TestDiscoverFromPathsDepsPriority 用假 python 复现线上场景：
+// 空的 3.15 与装齐依赖的 3.9 同时被探测到时，首选必须是装齐依赖的 3.9
+func TestDiscoverFromPathsDepsPriority(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("假 python 为 shell 脚本")
+	}
+	resetDepsProbeCache()
+	dir := t.TempDir()
+	empty := writeFakePythonWithDeps(t, filepath.Join(dir, "py315"), "python3", "3.15.1", false)
+	withDeps := writeFakePythonWithDeps(t, filepath.Join(dir, "py39"), "python3", "3.9.6", true)
+
+	all := discoverFromPaths(nil, []string{empty, withDeps}, MinMajor, MinMinor)
+	if len(all) != 2 {
+		t.Fatalf("应探测到 2 个解释器，实际 %d", len(all))
+	}
+	if all[0].Path != withDeps {
+		t.Errorf("装齐依赖的 3.9 应排第一，实际 %s", all[0].Path)
+	}
+	if !all[0].DepsReady {
+		t.Error("首选解释器应标记为依赖齐全")
+	}
+	if all[1].DepsReady {
+		t.Error("空解释器不应标记为依赖齐全")
+	}
+}
+
+// TestDepsProbeCache 依赖探测结果按路径+mtime 缓存：
+// 标记文件变化但解释器未变时不重新探测，解释器文件变化后重新探测
+func TestDepsProbeCache(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("假 python 为 shell 脚本")
+	}
+	resetDepsProbeCache()
+	p := writeFakePythonWithDeps(t, t.TempDir(), "python3", "3.12.1", false)
+
+	if DepsReady(p) {
+		t.Fatal("无 .deps-ok 标记时依赖应不齐全")
+	}
+	// 只加标记文件、不动解释器：命中缓存，结果不变
+	if err := os.WriteFile(filepath.Join(filepath.Dir(p), ".deps-ok"), []byte{}, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if DepsReady(p) {
+		t.Fatal("解释器 mtime 未变时应命中缓存（仍是不齐全）")
+	}
+	// 改变解释器 mtime 后缓存失效，重新探测
+	future := time.Now().Add(time.Hour)
+	if err := os.Chtimes(p, future, future); err != nil {
+		t.Fatal(err)
+	}
+	if !DepsReady(p) {
+		t.Fatal("解释器 mtime 变化后应重新探测（现在是齐全）")
+	}
+}
+
+// TestDiscoverEnvOverrideSkipsDepsProbe 显式指定 STOCKFINLENS_PYTHON 时
+// 不校验版本、不筛选依赖（DepsReady 保持未探测的 false）
+func TestDiscoverEnvOverrideSkipsDepsProbe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("假 python 为 shell 脚本")
+	}
+	resetDepsProbeCache()
+	p := writeFakePythonWithDeps(t, t.TempDir(), "python3", "3.9.6", true)
+	t.Setenv(EnvOverride, p)
+	all := Discover(MinMajor, MinMinor)
+	if len(all) != 1 || all[0].Path != p {
+		t.Fatalf("环境变量指定后应只返回该解释器，实际 %+v", all)
+	}
+	if all[0].DepsReady {
+		t.Error("显式指定时不应做依赖筛选")
 	}
 }

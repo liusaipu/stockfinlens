@@ -5,7 +5,8 @@
 // 系统自带的 /usr/bin/python3（3.9.x），而用户通过 python.org 安装包、
 // Homebrew 或 pyenv 安装的 Python 3.10+ 不在该 PATH 中。
 // 因此这里按「项目 .venv → 常见安装位置 → 登录 shell PATH → 当前 PATH」
-// 的顺序收集候选，再实际运行 --version 按版本号筛选，
+// 的顺序收集候选，再实际运行 --version 与依赖探测，
+// 优先选中「必需依赖齐全」的解释器（依赖齐全 > 版本满足 > 稳定正式版 > .venv > 版本号），
 // 保证环境检测与实际运行使用同一套发现逻辑。
 package pyexec
 
@@ -14,10 +15,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -33,17 +36,34 @@ const EnvOverride = "STOCKFINLENS_PYTHON"
 // 探测单个解释器版本号的最长等待时间，避免异常解释器卡死启动流程
 const probeTimeout = 5 * time.Second
 
+// 探测单个解释器依赖是否齐全的最长等待时间
+const depsProbeTimeout = 4 * time.Second
+
+// stableWheelMaxMinor 拥有稳定 wheel 生态的最高次版本号。
+// 更高的版本（如 3.15 预发布期）在 PyPI 上没有对应的 cp3xx wheel，
+// 无法 pip 安装 onnxruntime 等依赖，排序时排在稳定版之后。
+const stableWheelMaxMinor = 14
+
+// RequiredModules 判定「依赖齐全」需要 import 成功的核心模块
+// （与 deps_manager.go 中 Required=true 的包保持一致）
+var RequiredModules = []string{"onnxruntime", "sklearn", "numpy", "pandas", "akshare"}
+
+// prereleaseRe 匹配预发布版本号，如 3.15.0a1 / 3.14.0b2 / 3.13.0rc1
+var prereleaseRe = regexp.MustCompile(`(?i)^\d+(\.\d+)*(a|b|rc)\d+$`)
+
 // 登录 shell PATH 探测的最长等待时间，防止交互式 shell 配置卡死
 const loginShellTimeout = 4 * time.Second
 
 // Interpreter 一个被实际探测到的 Python 解释器
 type Interpreter struct {
-	Path    string // 可执行文件路径（原样，未解析符号链接）
-	Version string // `python --version` 原始输出，如 "Python 3.15.1"
-	Major   int    // 解析失败时为 0
-	Minor   int
-	Parsed  bool // 版本号是否成功解析
-	Venv    bool // 是否位于项目/应用自带的 .venv 中
+	Path       string // 可执行文件路径（原样，未解析符号链接）
+	Version    string // `python --version` 原始输出，如 "Python 3.15.1"
+	Major      int    // 解析失败时为 0
+	Minor      int
+	Parsed     bool // 版本号是否成功解析
+	Prerelease bool // 是否为 alpha/beta/rc 预发布版
+	Venv       bool // 是否位于项目/应用自带的 .venv 中
+	DepsReady  bool // 必需依赖（RequiredModules）是否全部可 import
 }
 
 // ParseVersion 解析 `python --version` 输出（形如 "Python 3.12.1"）的主次版本号
@@ -86,6 +106,26 @@ func (it Interpreter) Meets(minMajor, minMinor int) bool {
 		return it.Major > minMajor
 	}
 	return it.Minor >= minMinor
+}
+
+// IsPrereleaseVersion 判断 `python --version` 输出是否为 alpha/beta/rc 预发布版
+// （如 "Python 3.15.0a1"、"Python 3.14.0rc2"）
+func IsPrereleaseVersion(versionOutput string) bool {
+	fields := strings.Fields(strings.TrimSpace(versionOutput))
+	if len(fields) < 2 || fields[0] != "Python" {
+		return false
+	}
+	return prereleaseRe.MatchString(fields[1])
+}
+
+// Stable 判断该解释器是否属于拥有稳定 wheel 生态的正式版
+// （3.x 且次版本号不超过 stableWheelMaxMinor，且非预发布）。
+// 预发布或过高的版本在 PyPI 上没有 cp3xx wheel，无法安装 onnxruntime 等依赖。
+func (it Interpreter) Stable() bool {
+	if !it.Parsed || it.Prerelease {
+		return false
+	}
+	return it.Major == 3 && it.Minor <= stableWheelMaxMinor
 }
 
 // versionLess 按数值比较版本（3.15 > 3.9，不能用字符串字典序）
@@ -399,9 +439,10 @@ func probeVersion(path string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// Discover 探测系统中所有可用的 Python 解释器，返回按推荐程度排序的列表：
-// 先满足最低版本要求的（.venv 优先，其余按版本数值降序），再低于要求的。
-// 若设置了 STOCKFINLENS_PYTHON 环境变量，则只探测该解释器（用户显式指定优先）。
+// Discover 探测系统中所有可用的 Python 解释器，返回按推荐程度排序的列表。
+// 若设置了 STOCKFINLENS_PYTHON 环境变量，则只探测该解释器
+// （用户显式指定优先，不校验版本、不做依赖筛选）。
+// 排序规则见 sortByPreference。
 func Discover(minMajor, minMinor int) []Interpreter {
 	if override := strings.TrimSpace(os.Getenv(EnvOverride)); override != "" {
 		if info, err := os.Stat(override); err == nil && !info.IsDir() {
@@ -410,7 +451,11 @@ func Discover(minMajor, minMinor int) []Interpreter {
 	}
 
 	venvPaths, systemPaths := candidates()
+	return discoverFromPaths(venvPaths, systemPaths, minMajor, minMinor)
+}
 
+// discoverFromPaths 对给定候选路径做版本与依赖探测并排序（独立出来便于测试）
+func discoverFromPaths(venvPaths, systemPaths []string, minMajor, minMinor int) []Interpreter {
 	var interpreters []Interpreter
 	for _, p := range venvPaths {
 		interpreters = append(interpreters, probe(p, true))
@@ -419,22 +464,40 @@ func Discover(minMajor, minMinor int) []Interpreter {
 		interpreters = append(interpreters, probe(p, false))
 	}
 
-	// 排序：满足版本要求的一组在前；组内 .venv 优先，其余按版本数值降序
+	// 依赖探测：只跑可执行且非 Windows Store shim 的解释器，
+	// 结果按路径+mtime 做进程内缓存，重复调用不会重复起子进程
+	for i := range interpreters {
+		it := &interpreters[i]
+		if it.Version == "" || IsWindowsStoreShim(it.Path) {
+			continue
+		}
+		it.DepsReady = DepsReady(it.Path)
+	}
+
 	sortByPreference(interpreters, minMajor, minMinor)
 	return interpreters
 }
 
-// sortByPreference 按推荐使用程度排序解释器：
-// 1. 满足最低版本要求的排在前；
-// 2. 组内项目 .venv 优先（依赖通常装在这里）；
-// 3. 版本号可解析的排在不可解析的前面，其余按版本数值降序
-// （3.15 > 3.9，不能用字符串字典序）。
+// sortByPreference 按推荐使用程度排序解释器（探测与运行共用，保证选中同一个解释器）：
+//  1. 必需依赖齐全的排在前（升级前依赖装在低版本 Python 上的用户能自动落回可用的解释器）；
+//  2. 同档内满足最低版本要求的排在前；
+//  3. 同档内稳定正式版（3.10–3.14，非 alpha/beta/rc）优先于预发布/无稳定 wheel 生态的版本；
+//  4. 同档内项目 .venv 优先（加分项，但不能压过依赖齐全与显式 override）；
+//  5. 版本号可解析的排在不可解析的前面，其余按版本数值降序
+//     （3.15 > 3.9，不能用字符串字典序）。
 func sortByPreference(interpreters []Interpreter, minMajor, minMinor int) {
 	sort.SliceStable(interpreters, func(i, j int) bool {
 		a, b := interpreters[i], interpreters[j]
+		if a.DepsReady != b.DepsReady {
+			return a.DepsReady
+		}
 		aMeets, bMeets := a.Meets(minMajor, minMinor), b.Meets(minMajor, minMinor)
 		if aMeets != bMeets {
 			return aMeets
+		}
+		aStable, bStable := a.Stable(), b.Stable()
+		if aStable != bStable {
+			return aStable
 		}
 		if a.Venv != b.Venv {
 			return a.Venv
@@ -452,7 +515,61 @@ func probe(path string, venv bool) Interpreter {
 	it := Interpreter{Path: path, Venv: venv}
 	it.Version = probeVersion(path)
 	it.Major, it.Minor, it.Parsed = ParseVersion(it.Version)
+	it.Prerelease = IsPrereleaseVersion(it.Version)
 	return it
+}
+
+// depsProbeEntry 依赖探测结果的缓存项，按可执行文件 mtime+size 失效
+type depsProbeEntry struct {
+	ready   bool
+	modTime time.Time
+	size    int64
+}
+
+var depsProbeCache = struct {
+	sync.Mutex
+	m map[string]depsProbeEntry
+}{m: make(map[string]depsProbeEntry)}
+
+// DepsReady 探测解释器是否已装齐全部必需依赖（RequiredModules 一次 import 合并检查）。
+// 结果做进程内缓存，以解析符号链接后的路径为 key、按 mtime+size 失效，
+// 因此运行时反复调用 FindOrFallback 不会重复起子进程。
+func DepsReady(path string) bool {
+	key := path
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		key = resolved
+	}
+	var modTime time.Time
+	var size int64
+	if info, err := os.Stat(key); err == nil {
+		modTime = info.ModTime()
+		size = info.Size()
+	}
+
+	depsProbeCache.Lock()
+	if e, ok := depsProbeCache.m[key]; ok && e.modTime.Equal(modTime) && e.size == size {
+		depsProbeCache.Unlock()
+		return e.ready
+	}
+	depsProbeCache.Unlock()
+
+	ready := probeDeps(path)
+
+	depsProbeCache.Lock()
+	depsProbeCache.m[key] = depsProbeEntry{ready: ready, modTime: modTime, size: size}
+	depsProbeCache.Unlock()
+	return ready
+}
+
+// probeDeps 用一条 `python -c "import ..."` 合并检查全部必需模块
+func probeDeps(path string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), depsProbeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "-c", "import "+strings.Join(RequiredModules, ", "))
+	cmd.Env = append(os.Environ(),
+		"TQDM_DISABLE=1", "PYTHONUNBUFFERED=1", "PYTHONIOENCODING=utf-8")
+	setHideWindow(cmd)
+	return cmd.Run() == nil
 }
 
 // Find 返回最推荐使用的解释器路径；找不到时返回空字符串

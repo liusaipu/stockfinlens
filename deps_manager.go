@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 
 	"github.com/liusaipu/stockfinlens/pyexec"
 
@@ -38,6 +41,10 @@ type PythonEnvResult struct {
 	Missing          []string        `json:"missing"`  // 缺失的包名列表
 	// FoundPythons 系统中探测到的全部解释器（含版本），用于版本不满足时引导用户
 	FoundPythons []string `json:"foundPythons"`
+	// SuggestedPython 已装齐必需依赖的其他解释器（选中解释器缺包时给出，可为空）
+	SuggestedPython string `json:"suggestedPython"`
+	// SuggestedHint 指向 SuggestedPython 的可操作提示（含 STOCKFINLENS_PYTHON 设置方法）
+	SuggestedHint string `json:"suggestedHint"`
 }
 
 // minPythonMajor/minPythonMinor 本应用要求的最低 Python 版本（唯一来源在 pyexec 包）
@@ -142,6 +149,7 @@ func CheckPythonEnv() *PythonEnvResult {
 				result.Missing = append(result.Missing, pkg.Name)
 			}
 		}
+		fillSuggestedPython(result, interpreters[1:])
 		return result
 	}
 
@@ -163,7 +171,36 @@ func CheckPythonEnv() *PythonEnvResult {
 	// 版本低于 3.10 时即使包已安装也认为环境未就绪（onnxruntime 等要求 3.10+）
 	result.AllReady = allReady && result.MeetsRequirement
 	result.Ready = ready && result.MeetsRequirement
+
+	// 跨解释器兜底：选中的解释器缺必需包时，扫描其余解释器是否已装齐依赖，
+	// 若有则给出可操作的提示（设置 STOCKFINLENS_PYTHON 后重启）。
+	// 依赖探测结果在 pyexec 内有缓存，这里不会重复起子进程。
+	if !allReady {
+		fillSuggestedPython(result, interpreters[1:])
+	}
 	return result
+}
+
+// fillSuggestedPython 在候选解释器中找出一个已装齐必需依赖的，
+// 把路径与「设置 STOCKFINLENS_PYTHON 后重启」的提示写入结果
+func fillSuggestedPython(result *PythonEnvResult, candidates []pyexec.Interpreter) {
+	for _, it := range candidates {
+		if it.Version == "" || isWindowsStorePython(it.Path) {
+			continue
+		}
+		if !pyexec.DepsReady(it.Path) {
+			continue
+		}
+		result.SuggestedPython = it.Path
+		version := it.Version
+		if version == "" {
+			version = "版本未知"
+		}
+		result.SuggestedHint = fmt.Sprintf(
+			"检测到解释器 %s（%s）已装齐全部必需依赖。可设置环境变量 %s=%s 后重启本应用直接使用它（macOS 可执行：launchctl setenv %s %s）。",
+			it.Path, version, pyexec.EnvOverride, it.Path, pyexec.EnvOverride, it.Path)
+		return
+	}
 }
 
 // InstallPythonPackages 安装指定的 Python 包，返回实时输出
@@ -173,9 +210,21 @@ func InstallPythonPackages(python string, packages []string, onOutput func(strin
 	if pathIsWindowsStoreShim(python) {
 		return fmt.Errorf("检测到 Windows Store 版 Python（%s），它不支持命令行 pip 安装（会导致 exit status 9009）。请卸载后从 https://www.python.org/downloads/ 安装 Python %d.%d+ 并勾选 \"Add Python to PATH\"，重启本应用后重试", python, minPythonMajor, minPythonMinor)
 	}
-	args := append([]string{"-m", "pip", "install"}, packages...)
+	// 安装前确认 pip 可用，缺失时先尝试 ensurepip 自动修复
+	if err := ensurePip(python); err != nil {
+		return err
+	}
+
+	args := []string{"-m", "pip", "install"}
+	// venv 内 pip 会拒绝 --user；非 venv（如 python.org / 系统 Python）加 --user
+	// 避免对 root 所有的 site-packages 目录的权限问题
+	if !pythonInVenv(python) {
+		args = append(args, "--user")
+	}
+	args = append(args, packages...)
 	cmd := exec.Command(python, args...)
-	cmd.Env = append(os.Environ(), "PYTHONIOENCODING=utf-8")
+	cmd.Env = append(os.Environ(),
+		"PYTHONIOENCODING=utf-8", "TQDM_DISABLE=1", "PYTHONUNBUFFERED=1")
 
 	setHideWindow(cmd)
 
@@ -192,32 +241,115 @@ func InstallPythonPackages(python string, packages []string, onOutput func(strin
 		return err
 	}
 
-	go func() {
+	// 保留输出尾部，失败时附进错误信息，让用户看到真实失败原因
+	tail := &tailBuffer{}
+	pump := func(r io.Reader) {
 		buf := make([]byte, 1024)
 		for {
-			n, err := stdout.Read(buf)
-			if n > 0 && onOutput != nil {
-				onOutput(string(buf[:n]))
+			n, err := r.Read(buf)
+			if n > 0 {
+				tail.Write(buf[:n])
+				if onOutput != nil {
+					onOutput(string(buf[:n]))
+				}
 			}
 			if err != nil {
 				break
 			}
 		}
-	}()
-	go func() {
-		buf := make([]byte, 1024)
-		for {
-			n, err := stderr.Read(buf)
-			if n > 0 && onOutput != nil {
-				onOutput(string(buf[:n]))
-			}
-			if err != nil {
-				break
-			}
-		}
-	}()
+	}
+	go pump(stdout)
+	go pump(stderr)
 
-	return cmd.Wait()
+	if err := cmd.Wait(); err != nil {
+		if out := strings.TrimSpace(tail.String()); out != "" {
+			return fmt.Errorf("%w\npip 输出尾部:\n%s", err, out)
+		}
+		return err
+	}
+	return nil
+}
+
+// pipOutputTailSize pip 输出尾部保留的最大字节数（附进安装失败的错误信息）
+const pipOutputTailSize = 4096
+
+// tailBuffer 并发安全地保留输出流的最后 pipOutputTailSize 字节
+type tailBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (t *tailBuffer) Write(p []byte) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > pipOutputTailSize {
+		t.buf = append([]byte(nil), t.buf[len(t.buf)-pipOutputTailSize:]...)
+	}
+}
+
+func (t *tailBuffer) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.buf)
+}
+
+// ensurePip 确认解释器的 pip 可用；缺失时先尝试 `python -m ensurepip --upgrade`，
+// 仍不可用则返回明确的错误提示，而不是让 pip install 直接以 exit status 1 失败
+func ensurePip(python string) error {
+	if runPipVersion(python) == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, python, "-m", "ensurepip", "--upgrade")
+	cmd.Env = append(os.Environ(),
+		"PYTHONIOENCODING=utf-8", "TQDM_DISABLE=1", "PYTHONUNBUFFERED=1")
+	setHideWindow(cmd)
+	out, ensureErr := cmd.CombinedOutput()
+	if err := runPipVersion(python); err != nil {
+		detail := strings.TrimSpace(string(out))
+		if ensureErr != nil {
+			return fmt.Errorf("该 Python 环境缺少 pip，自动修复（ensurepip）失败: %v\n%s\n请手动执行 `%s -m ensurepip --upgrade` 或重新安装 Python 后重试", ensureErr, detail, python)
+		}
+		return fmt.Errorf("该 Python 环境缺少 pip 且 ensurepip 后仍不可用。请手动执行 `%s -m ensurepip --upgrade` 或重新安装 Python 后重试", python)
+	}
+	return nil
+}
+
+// runPipVersion 检查 `python -m pip --version` 是否可用
+func runPipVersion(python string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, python, "-m", "pip", "--version")
+	cmd.Env = append(os.Environ(),
+		"PYTHONIOENCODING=utf-8", "TQDM_DISABLE=1", "PYTHONUNBUFFERED=1")
+	setHideWindow(cmd)
+	return cmd.Run()
+}
+
+// pythonInVenv 判断解释器是否位于虚拟环境中（venv 内 pip 会拒绝 --user）
+func pythonInVenv(python string) bool {
+	p := python
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		p = resolved
+	}
+	// 标准 venv/virtualenv 布局：<venv>/bin/python 或 <venv>/Scripts/python.exe，
+	// pyvenv.cfg 位于 <venv>/ 根目录
+	venvDir := filepath.Dir(filepath.Dir(p))
+	if info, err := os.Stat(filepath.Join(venvDir, "pyvenv.cfg")); err == nil && !info.IsDir() {
+		return true
+	}
+	// 旧版 virtualenv 等布局兜底：询问解释器自身
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, python, "-c",
+		"import sys; print('yes' if sys.prefix != sys.base_prefix else 'no')")
+	cmd.Env = append(os.Environ(),
+		"PYTHONIOENCODING=utf-8", "TQDM_DISABLE=1", "PYTHONUNBUFFERED=1")
+	setHideWindow(cmd)
+	out, err := cmd.Output()
+	return err == nil && strings.TrimSpace(string(out)) == "yes"
 }
 
 // depsMarkerPath 依赖检查标记文件路径
