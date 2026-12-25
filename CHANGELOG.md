@@ -1,5 +1,16 @@
 # Changelog
 
+## [v1.10.1] - 2026-12-25
+
+### 修复 (Fixes)
+- **修复 macOS GUI 启动误报「Python 版本过低」**：打包后的 App 启动时 PATH 不含 Homebrew 等常见安装路径，导致检测不到实际已安装的 Python 3.10+（PR #9）。
+  - 新增 `pyexec` 包统一 Python 解释器发现（`pyexec/pyexec.go`）：按 `PATH`、`/usr/local/bin`、`/opt/homebrew/bin`、`py` launcher、Windows Store shim 等路径全面扫描，按版本号 >= 3.10 择优选择，检测结果缓存复用。
+  - 检测与运行统一走同一解释器解析逻辑，消除「检测通过但运行失败」或反之的不一致（`deps_manager.go`、`analyzer/ml_inference.go`、`downloader/rim_data.go`、`downloader/risk_crawler.go`、`downloader/auditor.go`、`downloader/exec_changes.go`、`downloader/litigation.go`）。
+  - 版本不满足时的引导弹窗列出已发现的全部解释器及路径，方便用户排查（`frontend/src/PythonDepsModal.tsx`）。
+
+### 测试 (Tests)
+- 新增 `pyexec/pyexec_test.go`：覆盖解释器发现、版本解析与比较、>=3.10 择优、缓存与 Windows 子进程属性封装（PR #9）。
+
 ## [v1.10.0] - 2026-12-22
 
 ### 新功能 (Features)
