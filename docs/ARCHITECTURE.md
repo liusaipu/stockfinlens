@@ -128,12 +128,38 @@ Python 脚本与模型文件的路径解析采用 **4 级回退**：
 
 | 优先级 | 脚本路径 | Python 可执行文件 |
 |--------|----------|-------------------|
-| 1 | `os.Executable()` 所在目录（打包后的 Windows/macOS） | 同目录下的 `.venv/bin/python3` 或 `.venv/Scripts/python.exe` |
-| 2 | macOS `.app` bundle 的 `Contents/Resources/` | macOS `.app` bundle 内的 `.venv` |
-| 3 | `runtime.Caller(0)` 向上查找标记文件 | 从 `runtime.Caller(0)` 向上查找 |
+| 1 | `os.Executable()` 所在目录（打包后的 Windows/macOS） | 见下方「解释器发现」 |
+| 2 | macOS `.app` bundle 的 `Contents/Resources/` | 见下方「解释器发现」 |
+| 3 | `runtime.Caller(0)` 向上查找标记文件 | 见下方「解释器发现」 |
 | 4 | 硬编码相对路径 fallback | `python`（Win）/ `python3`（Unix） |
 
 **标记文件**: `ml_models/inference.py`、`ml_models/risk_crawler.py`、`scripts/fetch_rim_data.py` 等用于根目录定位。
+
+### Python 解释器发现（pyexec 包）
+
+解释器发现统一收敛在 `pyexec` 包（`pyexec/pyexec.go`），环境检测（`deps_manager.go`）
+与所有实际运行点（`analyzer/ml_inference.go`、`downloader/` 各脚本、`app.go`）共用同一套逻辑，
+保证「检测到的解释器」与「实际运行的解释器」是同一个。
+
+背景：macOS 上从 Finder/Dock 启动的 GUI 进程 PATH 极简（通常只有 `/usr/bin:/bin:/usr/sbin:/sbin`），
+仅查 PATH 会命中系统自带的 `/usr/bin/python3`（3.9.x），找不到用户通过
+python.org / Homebrew / pyenv 安装的 Python 3.10+。
+
+候选按以下顺序收集、去重（按符号链接解析后去重），逐个实际运行 `--version` 探测版本：
+
+1. `STOCKFINLENS_PYTHON` 环境变量（用户显式指定，最高优先级，设置后不再探测其他候选）
+2. 项目/应用自带 `.venv`（exeDir、`.app` 同级目录、`Contents/Resources`、仓库根目录）
+3. macOS/Linux 常见安装位置：
+   `/Library/Frameworks/Python.framework/Versions/*/bin/python3` 与
+   `/usr/local/Frameworks/...`（python.org 安装包，**按版本数值降序**，3.15 > 3.9）、
+   `/opt/homebrew/bin/python3`、`/usr/local/bin/python3`、`python@*`（Homebrew）、
+   `~/.pyenv/shims/python3`、`~/.pyenv/versions/*`（pyenv）
+4. 用户登录 shell 的 PATH（`$SHELL -lic 'command -v python3'`，4 秒超时，防交互式配置卡死）
+5. 当前进程 PATH（`exec.LookPath`）
+6. Windows：python.org 用户级/系统级安装路径、`where python`、PATH，Windows Store shim 排最后
+
+排序规则：满足最低版本（3.10+）的在前；组内 `.venv` 优先，其余按版本数值降序；
+版本无法解析的排最后。若全部低于 3.10，返回版本最高的一个并在检测弹窗中列出全部已发现解释器。
 
 ## Windows 编码与输出
 

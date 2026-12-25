@@ -20,6 +20,7 @@ import (
 	"github.com/liusaipu/stockfinlens/ai_researcher"
 	analyzer "github.com/liusaipu/stockfinlens/analyzer"
 	"github.com/liusaipu/stockfinlens/downloader"
+	"github.com/liusaipu/stockfinlens/pyexec"
 	"github.com/liusaipu/stockfinlens/tray"
 	"github.com/liusaipu/stockfinlens/updater"
 
@@ -533,10 +534,7 @@ func (a *App) startBackgroundIndustryUpdate() {
 		return
 	}
 
-	python := "python3"
-	if _, err := exec.LookPath("python3"); err != nil {
-		python = "python"
-	}
+	python := pyexec.FindOrFallback(pyexec.MinMajor, pyexec.MinMinor)
 
 	fmt.Printf("启动后台行业数据采集: %s\n", script)
 	cmd := exec.Command(python, script, a.storage.DataDir())

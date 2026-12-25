@@ -6,8 +6,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
+
+	"github.com/liusaipu/stockfinlens/pyexec"
 
 	"time"
 )
@@ -35,12 +36,14 @@ type PythonEnvResult struct {
 	AllReady         bool            `json:"allReady"` // 所有必需包都已安装
 	Ready            bool            `json:"ready"`    // 所有包（含可选）都已安装
 	Missing          []string        `json:"missing"`  // 缺失的包名列表
+	// FoundPythons 系统中探测到的全部解释器（含版本），用于版本不满足时引导用户
+	FoundPythons []string `json:"foundPythons"`
 }
 
-// minPythonMajor/minPythonMinor 本应用要求的最低 Python 版本
+// minPythonMajor/minPythonMinor 本应用要求的最低 Python 版本（唯一来源在 pyexec 包）
 const (
-	minPythonMajor = 3
-	minPythonMinor = 10
+	minPythonMajor = pyexec.MinMajor
+	minPythonMinor = pyexec.MinMinor
 )
 
 // requiredPackages 定义需要检测的核心包列表
@@ -54,127 +57,17 @@ var requiredPackages = []PythonPackage{
 	{Name: "openpyxl", ModuleName: "openpyxl", Display: "openpyxl", Required: false},
 }
 
-// appBundleParentDir 检测 macOS .app bundle 结构，返回 .app 的父目录
-func appBundleParentDir(exeDir string) string {
-	contentsDir := filepath.Dir(exeDir)
-	if filepath.Base(contentsDir) != "Contents" {
-		return ""
-	}
-	appDir := filepath.Dir(contentsDir)
-	if !strings.HasSuffix(filepath.Base(appDir), ".app") {
-		return ""
-	}
-	return filepath.Dir(appDir)
-}
-
-// findPythonExecutable 查找系统中可用的 Python 可执行文件
+// findPythonExecutable 查找系统中最合适的 Python 可执行文件。
+// 发现逻辑集中在 pyexec 包（项目 .venv → 常见安装位置 → 登录 shell PATH → 当前 PATH，
+// 按版本号筛选 >= 3.10），保证 GUI（PATH 极简）与终端下行为一致，
+// 且环境检测与实际运行使用同一解释器。
 func findPythonExecutable() string {
-	// 1. 先查找 .venv（开发/打包环境）
-	if exe, err := os.Executable(); err == nil {
-		exeDir := filepath.Dir(exe)
-		candidates := []string{
-			filepath.Join(exeDir, ".venv", "Scripts", "python.exe"),
-			filepath.Join(exeDir, ".venv", "bin", "python3"),
-		}
-		for _, p := range candidates {
-			if _, err := os.Stat(p); err == nil {
-				return p
-			}
-		}
-		// macOS .app bundle: 检查 .app 同级目录下的 .venv
-		if parent := appBundleParentDir(exeDir); parent != "" {
-			venvPython := filepath.Join(parent, ".venv", "bin", "python3")
-			if _, err := os.Stat(venvPython); err == nil {
-				return venvPython
-			}
-		}
-	}
-
-	// 2. Windows 常见安装路径
-	if runtime.GOOS == "windows" {
-		var pythonPaths []string
-		// python.org 官方安装器默认路径（用户级）
-		if home, err := os.UserHomeDir(); err == nil {
-			for _, ver := range []string{"Python314", "Python313", "Python312", "Python311", "Python310", "Python39"} {
-				pythonPaths = append(pythonPaths, filepath.Join(home, "AppData", "Local", "Programs", "Python", ver, "python.exe"))
-			}
-		}
-		// 系统级路径
-		pythonPaths = append(pythonPaths,
-			`C:\Python314\python.exe`,
-			`C:\Python313\python.exe`,
-			`C:\Python312\python.exe`,
-			`C:\Python311\python.exe`,
-			`C:\Python310\python.exe`,
-			`C:\Python39\python.exe`,
-			`C:\Program Files\Python314\python.exe`,
-			`C:\Program Files\Python313\python.exe`,
-			`C:\Program Files\Python312\python.exe`,
-			`C:\Program Files\Python311\python.exe`,
-			`C:\Program Files\Python310\python.exe`,
-			`C:\Program Files\Python39\python.exe`,
-			`C:\Program Files (x86)\Python314\python.exe`,
-			`C:\Program Files (x86)\Python313\python.exe`,
-			`C:\Program Files (x86)\Python312\python.exe`,
-			`C:\Program Files (x86)\Python311\python.exe`,
-			`C:\Program Files (x86)\Python310\python.exe`,
-			`C:\Program Files (x86)\Python39\python.exe`,
-		)
-		for _, p := range pythonPaths {
-			if _, err := os.Stat(p); err == nil {
-				return p
-			}
-		}
-
-		// where 命令查找，优先非 Windows Store 路径
-		if out, err := exec.Command("where", "python").Output(); err == nil {
-			paths := strings.Split(strings.TrimSpace(string(out)), "\n")
-			var fallback string
-			for _, p := range paths {
-				p = strings.TrimSpace(p)
-				if p == "" {
-					continue
-				}
-				// Windows Store 的 python.exe 是 redirector/shim，
-				// exec.Command 调用时无法正确执行 -m pip，会导致 exit status 9009
-				if pathIsWindowsStoreShim(p) {
-					if fallback == "" {
-						fallback = p
-					}
-					continue
-				}
-				return p
-			}
-			if fallback != "" {
-				return fallback
-			}
-		}
-
-		// PATH 中查找，同样过滤 Windows Store
-		for _, name := range []string{"python", "python3", "py"} {
-			if p, err := exec.LookPath(name); err == nil {
-				if !pathIsWindowsStoreShim(p) {
-					return p
-				}
-			}
-		}
-		return ""
-	}
-
-	// 3. macOS / Linux
-	for _, name := range []string{"python3", "python"} {
-		if p, err := exec.LookPath(name); err == nil {
-			return p
-		}
-	}
-	return ""
+	return pyexec.Find(minPythonMajor, minPythonMinor)
 }
 
-// pathIsWindowsStoreShim 判断路径是否指向 Windows Store 版 Python 的 redirector/shim。
-// 该 shim 位于 %LOCALAPPDATA%\Microsoft\WindowsApps 下，非交互执行（如 -m pip）
-// 会弹出 Microsoft Store 或直接失败（exit status 9009），无法用于依赖安装。
+// pathIsWindowsStoreShim 判断路径是否指向 Windows Store 版 Python 的 redirector/shim
 func pathIsWindowsStoreShim(p string) bool {
-	return strings.Contains(strings.ToLower(filepath.ToSlash(p)), "windowsapps")
+	return pyexec.IsWindowsStoreShim(p)
 }
 
 // isWindowsStorePython 仅在 Windows 上判断是否为 Store 版 shim
@@ -187,45 +80,12 @@ func isWindowsStorePython(p string) bool {
 
 // parsePythonVersion 解析 `python --version` 输出（形如 "Python 3.12.1"）的主次版本号
 func parsePythonVersion(versionOutput string) (major, minor int, ok bool) {
-	fields := strings.Fields(strings.TrimSpace(versionOutput))
-	if len(fields) < 2 || fields[0] != "Python" {
-		return 0, 0, false
-	}
-	parts := strings.Split(fields[1], ".")
-	if len(parts) < 2 {
-		return 0, 0, false
-	}
-	major, err1 := strconv.Atoi(parts[0])
-	minor, err2 := strconv.Atoi(parts[1])
-	if err1 != nil || err2 != nil {
-		return 0, 0, false
-	}
-	return major, minor, true
+	return pyexec.ParseVersion(versionOutput)
 }
 
 // pythonVersionMeets 判断版本输出是否满足最低要求
 func pythonVersionMeets(versionOutput string, minMajor, minMinor int) bool {
-	major, minor, ok := parsePythonVersion(versionOutput)
-	if !ok {
-		// 无法解析时不误报（例如某些发行版的非标准输出）
-		return true
-	}
-	if major != minMajor {
-		return major > minMajor
-	}
-	return minor >= minMinor
-}
-
-// getPythonVersion 获取 Python 版本
-func getPythonVersion(python string) string {
-	cmd := exec.Command(python, "--version")
-	setHideWindow(cmd)
-	// 部分 Python 将版本输出到 stderr（旧版），合并读取
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
+	return pyexec.VersionMeets(versionOutput, minMajor, minMinor)
 }
 
 // checkPythonPackage 检测单个 Python 包是否已安装
@@ -249,18 +109,28 @@ func CheckPythonEnv() *PythonEnvResult {
 	result := &PythonEnvResult{
 		Packages:         make([]PythonPackage, len(requiredPackages)),
 		Missing:          []string{},
+		FoundPythons:     []string{},
 		MinPythonVersion: fmt.Sprintf("%d.%d", minPythonMajor, minPythonMinor),
 	}
 	copy(result.Packages, requiredPackages)
 
-	python := findPythonExecutable()
-	if python == "" {
+	interpreters := pyexec.Discover(minPythonMajor, minPythonMinor)
+	for _, it := range interpreters {
+		desc := it.Path
+		if it.Version != "" {
+			desc += "（" + it.Version + "）"
+		}
+		result.FoundPythons = append(result.FoundPythons, desc)
+	}
+	if len(interpreters) == 0 {
 		return result
 	}
+	chosen := interpreters[0]
+	python := chosen.Path
 	result.PythonFound = true
 	result.PythonPath = python
 	result.IsStorePython = isWindowsStorePython(python)
-	result.Version = getPythonVersion(python)
+	result.Version = chosen.Version
 	result.Runnable = result.Version != ""
 	result.MeetsRequirement = result.Runnable && pythonVersionMeets(result.Version, minPythonMajor, minPythonMinor)
 

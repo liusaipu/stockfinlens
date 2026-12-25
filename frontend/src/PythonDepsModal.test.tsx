@@ -41,6 +41,7 @@ function envResult(overrides: Record<string, any> = {}) {
     allReady: false,
     ready: false,
     missing: ['numpy'],
+    foundPythons: [],
     ...overrides,
   } as any
 }
@@ -79,6 +80,24 @@ describe('PythonDepsModal', () => {
       expect(screen.getByText(/版本过低/)).toBeTruthy()
     })
     expect(screen.queryByText('一键安装缺失包')).toBeNull()
+  })
+
+  it('Python 版本过低且检测到多个解释器时列出解释器清单', async () => {
+    mockedCheck.mockResolvedValue(envResult({
+      pythonPath: '/usr/bin/python3',
+      version: 'Python 3.9.6',
+      meetsRequirement: false,
+      foundPythons: [
+        '/usr/bin/python3（Python 3.9.6）',
+        '/Library/Frameworks/Python.framework/Versions/3.15/bin/python3（Python 3.15.1）',
+      ],
+    }))
+    render(<PythonDepsModal isOpen={true} onClose={() => {}} />)
+    await waitFor(() => {
+      expect(screen.getByText(/本机检测到的解释器/)).toBeTruthy()
+    })
+    expect(screen.getByText(/Python\.framework\/Versions\/3\.15/)).toBeTruthy()
+    expect(screen.getByText(/STOCKFINLENS_PYTHON/)).toBeTruthy()
   })
 
   it('缺少必需包时提供一键安装按钮', async () => {
