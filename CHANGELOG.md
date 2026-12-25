@@ -1,5 +1,20 @@
 # Changelog
 
+## [v1.10.2] - 2026-12-25
+
+### 修复 (Fixes)
+- **修复 Python 解释器发现误选空环境导致依赖报错与脚本不可用**：v1.10.1 的统一发现逻辑只按 >=3.10 和版本号降序排序、不看解释器里是否装齐依赖，会选中机器上空的预发布版 Python（无对应 wheel 生态），导致依赖检测与 Python 脚本运行全部失败（PR #10）。
+  - 解释器发现改为依赖齐全择优：`Discover`/`FindOrFallback` 对候选解释器做依赖探测（合并检查 onnxruntime/sklearn/numpy/pandas/akshare，4s 超时，按路径+mtime 进程内缓存），排序优先级为「依赖齐全 > 满足 3.10+ > 稳定正式版 > .venv > 版本降序」（`pyexec/pyexec.go`）。
+  - 预发布版本降权：识别 alpha/beta/rc 及无稳定 wheel 生态的版本并降权；`STOCKFINLENS_PYTHON` 显式指定仍保持最高优先级（`pyexec/pyexec.go`）。
+  - 跨解释器提示：`CheckPythonEnv` 在选中解释器缺包时交叉扫描其余解释器，发现已装齐依赖的解释器时返回 `SuggestedPython`/`SuggestedHint`（含 `STOCKFINLENS_PYTHON` 设置方法），前端引导弹窗展示该提示块（`deps_manager.go`、`frontend/src/PythonDepsModal.tsx`）。
+  - 安装错误显示 pip 原因：`InstallPythonPackages` 先确认 pip 可用（缺失时尝试 `ensurepip --upgrade`），非 venv 环境加 `--user`，失败时把 pip 输出尾部附进错误信息（`deps_manager.go`）。
+
+### 测试 (Tests)
+- 扩充 `pyexec/pyexec_test.go` 与 `deps_manager_test.go`：覆盖依赖探测与缓存、依赖齐全择优排序、预发布降权、跨解释器建议与 pip 错误尾部附加（PR #10）。
+
+### 文档 (Docs)
+- `docs/ARCHITECTURE.md` 同步新的解释器发现与排序规则（PR #10）。
+
 ## [v1.10.1] - 2026-12-25
 
 ### 修复 (Fixes)
