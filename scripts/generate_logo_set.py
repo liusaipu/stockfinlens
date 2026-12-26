@@ -1,43 +1,28 @@
 #!/usr/bin/env python3
 """
-Generate a complete icon/logo set from red-w.png.
-W keeps its original line style & color gradient.
-Background: deep blue radial gradient (center light -> edge dark).
+Generate a complete icon/logo set from the master logo image.
+
+Source:
+  - assets/icons/source/logo-master.png (final design: rounded deep-blue
+    background, rising W, lighting and colors) for all sizes.
 """
 import os
-from PIL import Image, ImageDraw, ImageFilter, ImageEnhance
-
-#!/usr/bin/env python3
-"""
-Generate a complete icon/logo set from master source images.
-
-Sources:
-  - assets/new-res_1024.png  → sizes >= 64
-  - assets/new-res_32.png    → sizes 16, 32
-"""
-import os
-from PIL import Image
+from PIL import Image, ImageFilter
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC_1024 = os.path.join(PROJECT_ROOT, "assets", "new-res_1024.png")
-SRC_32   = os.path.join(PROJECT_ROOT, "assets", "new-res_32.png")
+SRC_MASTER = os.path.join(PROJECT_ROOT, "assets", "icons", "source", "logo-master.png")
 OUT      = os.path.join(PROJECT_ROOT, "assets", "icons", "generated")
 os.makedirs(OUT, exist_ok=True)
 
 
-def get_source_for_size(size):
-    """Return the best source image for a given output size."""
-    if size <= 32:
-        return Image.open(SRC_32).convert("RGBA")
-    return Image.open(SRC_1024).convert("RGBA")
-
-
 def resize_icon(size):
-    """Resize from the appropriate source, preserving quality."""
-    src = get_source_for_size(size)
-    # Use NEAREST for tiny sizes to keep crisp edges, LANCZOS for larger
-    method = Image.NEAREST if size <= 16 else Image.LANCZOS
-    return src.resize((size, size), method)
+    """Downscale the master image, preserving quality."""
+    src = Image.open(SRC_MASTER).convert("RGBA")
+    img = src.resize((size, size), Image.LANCZOS)
+    # Small icons: light sharpening to keep edges crisp at tiny sizes
+    if size <= 32:
+        img = img.filter(ImageFilter.UnsharpMask(radius=1, percent=120, threshold=2))
+    return img
 
 
 import struct
@@ -108,9 +93,7 @@ def main():
     }
     for base, outputs in mac_sizes.items():
         for sz in outputs:
-            if sz == 1024:
-                fname = f"icon_{base}x{base}.png"
-            elif sz == base * 2:
+            if sz == base * 2:
                 fname = f"icon_{base}x{base}@2x.png"
             else:
                 fname = f"icon_{sz}x{sz}.png"
@@ -144,16 +127,14 @@ def main():
     os.makedirs(build_mac_dir, exist_ok=True)
     for base, outputs in mac_sizes.items():
         for sz in outputs:
-            if sz == 1024:
-                fname = f"icon_{base}x{base}.png"
-            elif sz == base * 2:
+            if sz == base * 2:
                 fname = f"icon_{base}x{base}@2x.png"
             else:
                 fname = f"icon_{sz}x{sz}.png"
             resize_icon(sz).save(os.path.join(build_mac_dir, fname))
     print("→ synced to build/")
 
-    print("\nAll done! Sources: new-res_32.png (≤32), new-res_1024.png (≥64)")
+    print("\nAll done! Source: assets/icons/source/logo-master.png")
 
 
 if __name__ == "__main__":
