@@ -1,5 +1,17 @@
 # Changelog
 
+## [v1.10.4] - 2026-12-26
+
+### 修复 (Fixes)
+- **补齐 macOS 菜单栏托盘内嵌图标为新 LOGO**：v1.10.3 全平台换新 LOGO 时遗漏了托盘图标，菜单栏仍显示旧图标；本次将托盘内嵌图标替换为新 LOGO 设计（`tray/trayicon.png`，PR #12）。
+
+### 改进 (Improvements)
+- **图标源统一为新 LOGO 母图并更新图标生成脚本**：图标母图统一为 `assets/icons/source/logo-master.png`（删除旧的 `red-w.png` 与 `assets/new-res*.png` 散图），全部派生图标由脚本从母图重新生成，消除多源不一致（PR #12）。
+  - 图标生成脚本重构，统一以 `logo-master.png` 为唯一输入源（`scripts/generate_icons.py`、`scripts/generate_logo_set.py`）。
+  - macOS 应用图标重新生成全部档位（`build/appicon.png`、`build/darwin/AppIcon.iconset/`）。
+  - Windows 多尺寸图标重新生成（`build/windows/icon.ico`）。
+  - 派生图标资产全量更新（`assets/icons/generated/`，含 AppIcon.iconset、favicon 系列、`appicon-master.png`、`icon-windows.ico`、`preview-strip.png`）。
+
 ## [v1.10.3] - 2026-12-26
 
 ### 改进 (Improvements)
