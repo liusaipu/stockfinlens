@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./docs/logo.png" width="200" alt="StockFinLens Logo">
+<img src="./docs/logo.png" width="220" alt="StockFinLens Logo">
 
 # 股票财报透镜 StockFinLens
 
