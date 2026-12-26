@@ -12,6 +12,8 @@
 [![Go Version](https://img.shields.io/badge/Go-%3E%3D%201.25.0-blue)](https://golang.org)
 [![Stars](https://img.shields.io/github/stars/liusaipu/stockfinlens?style=social)](https://github.com/liusaipu/stockfinlens/stargazers)
 
+**简体中文** · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md)
+
 **适用平台：macOS 11+、Windows 10/11**
 
 [⬇️ 下载最新版](https://github.com/liusaipu/stockfinlens/releases/latest) · [报告问题](https://github.com/liusaipu/stockfinlens/issues/new/choose) · [参与贡献](./CONTRIBUTING.md)
