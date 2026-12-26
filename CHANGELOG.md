@@ -1,5 +1,14 @@
 # Changelog
 
+## [v1.10.3] - 2026-12-26
+
+### 改进 (Improvements)
+- **替换全新品牌 LOGO 与应用图标**：新标识为深蓝底上升版「W」造型，全平台统一换新（PR #11）。
+  - README 顶部 LOGO 替换为新设计（512×512 RGBA 圆角透明），显示宽度 200→220（`README.md`、`docs/logo.png`）。
+  - macOS 应用图标源替换并重新生成全部 13 档尺寸（`build/appicon.png`、`build/darwin/AppIcon.iconset/`）。
+  - Windows 多尺寸图标替换（16/20/24/32/40/48/64/96/128/256 共 10 档，`build/windows/icon.ico`）。
+  - 前端 About 页 LOGO 与站点 favicon 同步替换（`frontend/public/logo.png`、`frontend/public/favicon.ico`）。
+
 ## [v1.10.2] - 2026-12-25
 
 ### 修复 (Fixes)
