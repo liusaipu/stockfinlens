@@ -9,6 +9,7 @@ require (
 	github.com/xuri/excelize/v2 v2.10.1
 	golang.org/x/sync v0.20.0
 	golang.org/x/text v0.35.0
+	ta-lib.github.io/go v0.8.4
 )
 
 require (

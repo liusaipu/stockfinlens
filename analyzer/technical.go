@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"strings"
+
+	talib "ta-lib.github.io/go"
 )
 
 // TechnicalKline 技术分析使用的单根K线数据
@@ -22,7 +24,7 @@ type TechnicalData struct {
 	Grade             string  `json:"grade"`
 	Trend             string  `json:"trend"`             // 上升 / 下降 / 震荡
 	MAStatus          string  `json:"maStatus"`          // 多头排列 / 空头排列 / 缠绕
-	MACDStatus        string  `json:"macdStatus"`        // 金叉 / 死叉 / 零轴上 / 零轴下 / 中性
+	MACDStatus        string  `json:"macdStatus"`        // 金叉 / 死叉 / 零轴上 / 零轴下 / 中性 / 数据不足
 	RSIStatus         string  `json:"rsiStatus"`         // 超买 / 超卖 / 偏强 / 偏弱 / 中性
 	BollingerStatus   string  `json:"bollingerStatus"`   // 上轨 / 中轨 / 下轨 / 突破上轨 / 跌破下轨
 	VolumeStatus      string  `json:"volumeStatus"`      // 放量上涨 / 缩量下跌 / 量价背离 / 平和
@@ -102,112 +104,61 @@ func AnalyzeTechnical(klines []TechnicalKline) *TechnicalData {
 
 // ============ 基础指标计算 ============
 
-func sma(data []float64, period int) []float64 {
-	result := make([]float64, len(data))
-	for i := range data {
-		if i < period-1 {
-			result[i] = math.NaN()
-			continue
-		}
-		sum := 0.0
-		for j := 0; j < period; j++ {
-			sum += data[i-j]
-		}
-		result[i] = sum / float64(period)
+// 指标由 TA-Lib 官方 Go 模块计算。talibCore 初始化后不再修改，可并发使用。
+var talibCore = newTalibCore()
+
+func newTalibCore() *talib.Core {
+	core := talib.NewCore()
+	// EMA 以首根 K 线为初值，与 K 线图（UnifiedChart.tsx）一致。
+	if err := core.SetEMAVariation(talib.EMAVariationFirstBarSeed); err != nil {
+		panic(err)
+	}
+	return core
+}
+
+// alignIndicator 把 TA-Lib 的输出对齐到 K 线下标，尚无结果的位置为 NaN。
+func alignIndicator(size int, r talib.OutRange, err error, out []float64) []float64 {
+	result := make([]float64, size)
+	for i := range result {
+		result[i] = math.NaN()
+	}
+	if err == nil {
+		copy(result[r.BegIdx:], out[:r.NBElement])
 	}
 	return result
 }
 
-func ema(data []float64, period int) []float64 {
-	result := make([]float64, len(data))
-	multiplier := 2.0 / (float64(period) + 1.0)
-	for i := range data {
-		if i == 0 {
-			result[i] = data[i]
-			continue
-		}
-		result[i] = (data[i]-result[i-1])*multiplier + result[i-1]
+func sma(data []float64, period int) []float64 {
+	n := len(data)
+	out := make([]float64, n)
+	r, err := talibCore.SMA(0, n-1, data, period, out)
+	result := alignIndicator(n, r, err, out)
+	// 保留 8 位小数：更后面的位数只是浮点误差，会让本应相等的均线分出大小。
+	for i, v := range result {
+		result[i] = math.Round(v*1e8) / 1e8
 	}
 	return result
 }
 
 func macd(data []float64) (line, signal, hist []float64) {
-	ema12 := ema(data, 12)
-	ema26 := ema(data, 26)
-	line = make([]float64, len(data))
-	for i := range data {
-		line[i] = ema12[i] - ema26[i]
-	}
-	signal = ema(line, 9)
-	hist = make([]float64, len(data))
-	for i := range data {
-		hist[i] = line[i] - signal[i]
-	}
-	return
+	n := len(data)
+	line, signal, hist = make([]float64, n), make([]float64, n), make([]float64, n)
+	r, err := talibCore.MACD(0, n-1, data, 12, 26, 9, line, signal, hist)
+	return alignIndicator(n, r, err, line), alignIndicator(n, r, err, signal), alignIndicator(n, r, err, hist)
 }
 
 func rsi14(data []float64) []float64 {
-	period := 14
-	result := make([]float64, len(data))
-	for i := range data {
-		if i < period {
-			result[i] = math.NaN()
-			continue
-		}
-		gain, loss := 0.0, 0.0
-		for j := i - period + 1; j <= i; j++ {
-			diff := data[j] - data[j-1]
-			if diff > 0 {
-				gain += diff
-			} else {
-				loss -= diff
-			}
-		}
-		avgGain := gain / float64(period)
-		avgLoss := loss / float64(period)
-		if avgLoss == 0 {
-			result[i] = 100
-		} else {
-			rs := avgGain / avgLoss
-			result[i] = 100 - (100 / (1 + rs))
-		}
-	}
-	return result
-}
-
-func stdDev(data []float64, period int) []float64 {
-	result := make([]float64, len(data))
-	for i := range data {
-		if i < period-1 {
-			result[i] = math.NaN()
-			continue
-		}
-		sum, sumSq := 0.0, 0.0
-		for j := 0; j < period; j++ {
-			v := data[i-j]
-			sum += v
-			sumSq += v * v
-		}
-		mean := sum / float64(period)
-		variance := (sumSq / float64(period)) - mean*mean
-		if variance < 0 {
-			variance = 0
-		}
-		result[i] = math.Sqrt(variance)
-	}
-	return result
+	n := len(data)
+	out := make([]float64, n)
+	r, err := talibCore.RSI(0, n-1, data, 14, out)
+	return alignIndicator(n, r, err, out)
 }
 
 func bollinger(data []float64, period int, multiplier float64) (mid, upper, lower []float64) {
-	mid = sma(data, period)
-	sd := stdDev(data, period)
-	upper = make([]float64, len(data))
-	lower = make([]float64, len(data))
-	for i := range data {
-		upper[i] = mid[i] + multiplier*sd[i]
-		lower[i] = mid[i] - multiplier*sd[i]
-	}
-	return
+	n := len(data)
+	mid, upper, lower = make([]float64, n), make([]float64, n), make([]float64, n)
+	r, err := talibCore.BBANDS(0, n-1, data, period, multiplier, multiplier, talib.MATypeSMA, upper, mid, lower)
+	return alignIndicator(n, r, err, mid), alignIndicator(n, r, err, upper), alignIndicator(n, r, err, lower)
 }
 
 // ============ 评分逻辑 ============
@@ -305,7 +256,7 @@ func evaluateMomentum(macdLine, macdSignal, macdHist, rsi []float64, idx int) (s
 		score += 15
 	} else if macdStatus == "零轴上" {
 		score += 12
-	} else if macdStatus == "中性" {
+	} else if macdStatus == "中性" || macdStatus == "数据不足" {
 		score += 8
 	} else if macdStatus == "零轴下" {
 		score += 5
