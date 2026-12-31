@@ -18,13 +18,14 @@
 **ai_researcher 包（1 个）**:
 - `ai_researcher/ai_researcher_test.go` — 配置默认值、查询构建、LLM 输出解析、来源去重测试
 
-**analyzer 包（6 个）**:
+**analyzer 包（7 个）**:
 - `analyzer/activity_test.go` — 活跃度计算测试（大/中/小市值模拟）
 - `analyzer/ascore_validation_test.go` — A-Score 验证测试（10 只真实股票网络 smoke test）⚠️ `-short` 跳过
 - `analyzer/data_test.go` — 数据修复逻辑测试（fixMissingData）
 - `analyzer/policy_test.go` — 政策匹配测试
 - `analyzer/report_test.go` — 报告生成测试（验证 Markdown 结构、废弃行为）
 - `analyzer/report_module_python_hint_test.go` — ML 模块 Python 失败提示测试（缺依赖一键安装引导、Store shim 指引）
+- `analyzer/technical_test.go` — 技术指标测试（RSI/MACD 与 K 线图公式一致、布林带、价格不变、K 线数量不足）
 
 **downloader 包（5 个）**:
 - `downloader/downloader_test.go` — 下载器单元测试（603501 真实数据 + 数据校验）⚠️ `-short` 跳过
@@ -67,7 +68,7 @@ npm run test:ui   # 打开 UI 界面
 | `AIResearchPanel.tsx` | AI 投研报告面板无自动化测试 |
 | ML 推理引擎 | `ml_models/inference.py` 及 Engine A/B/D 无 Python 单元测试 |
 | RIM 估值模型 | `analyzer/rim.go` 无独立单元测试 |
-| 技术形态分析 | `analyzer/technical.go` 无测试 |
+| 技术形态分析 | `analyzer/technical.go` 仅测试指标计算，趋势、量价、位置与形态评分无测试 |
 | 可比公司横向对比 | `analyzer/comparable.go` 无测试 |
 | CSV/Excel 导入解析 | `csvparser.go` 无测试 |
 | 数据源路由多源 fallback | 异常场景（CDN 切换、超时、限流）缺乏故障注入测试 |

@@ -21,7 +21,7 @@
 | 文件 | 用途 |
 |------|------|
 | `wails.json` | Wails 应用配置：版本号、前端目录、构建命令、dev server URL (`http://localhost:5173`) |
-| `go.mod` / `go.sum` | Go 依赖管理。核心依赖：`wails/v2 v2.12.0`、`excelize/v2 v2.10.1`、`go-toast/v2 v2.0.3`、`golang.org/x/text v0.35.0`、`golang.org/x/sync v0.20.0` |
+| `go.mod` / `go.sum` | Go 依赖管理。核心依赖：`wails/v2 v2.12.0`、`excelize/v2 v2.10.1`、`go-toast/v2 v2.0.3`、`golang.org/x/text v0.35.0`、`golang.org/x/sync v0.20.0`、`ta-lib.github.io/go v0.8.4` |
 | `frontend/package.json` | 前端依赖（注意：`version` 字段为 `0.1.0`，**不参与**应用版本同步） |
 | `frontend/tsconfig.json` | TypeScript 主配置：`target: ES2020`、`jsx: react-jsx`、严格模式、`noUnusedLocals: true`、`noUnusedParameters: true`、`noFallthroughCasesInSwitch: true` |
 | `frontend/tsconfig.node.json` | Vite 配置文件专用 TS 配置（`composite: true`），解决 Node 与浏览器环境类型冲突 |
